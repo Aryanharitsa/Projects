@@ -40,6 +40,10 @@ type Props = {
    *  on the Prism pill so the surface reads as multi-lens even when the
    *  user hasn't opened the modal yet. */
   prismLensCount?: number;
+  onOpenKiln?: () => void;
+  /** Count of compilable cluster sources — badges the Kiln pill so a
+   *  growing vault stays visible without opening the modal. */
+  kilnSourceCount?: number;
 };
 
 export function Header({
@@ -72,6 +76,8 @@ export function Header({
   vaultSnapshotBadge,
   onOpenPrism,
   prismLensCount,
+  onOpenKiln,
+  kilnSourceCount,
 }: Props) {
   return (
     <header className="relative border-b border-white/5">
@@ -312,6 +318,25 @@ export function Header({
               {prismLensCount !== undefined && prismLensCount > 0 && (
                 <span className="ml-0.5 inline-flex items-center justify-center min-w-[1.1rem] h-[1.1rem] rounded-full bg-white/10 ring-1 ring-white/20 text-[10px] text-ink-100 px-1">
                   {prismLensCount}
+                </span>
+              )}
+            </button>
+          )}
+          {onOpenKiln && (
+            <button
+              onClick={onOpenKiln}
+              className="relative inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-500/25 via-rose-500/20 to-fuchsia-500/25 ring-1 ring-amber-400/45 hover:ring-amber-400/80 px-3 py-1 font-mono text-[11px] text-ink-100 transition shadow-[0_0_20px_-8px_rgba(251,191,36,0.7)] hover:shadow-[0_0_28px_-6px_rgba(232,121,249,0.75)]"
+              aria-label="open kiln"
+              title="Compile a cluster or a research question into a publish-ready manuscript — sections, citations, health metrics, all deterministic"
+            >
+              <span aria-hidden className="text-amber-300">🔥</span>
+              kiln
+              <span className="-ml-0.5 px-1 py-px rounded bg-gradient-to-r from-amber-500/35 via-rose-500/30 to-fuchsia-500/30 ring-1 ring-white/10 text-[9px] uppercase tracking-widest text-ink-100">
+                new
+              </span>
+              {kilnSourceCount !== undefined && kilnSourceCount > 0 && (
+                <span className="ml-0.5 inline-flex items-center justify-center min-w-[1.1rem] h-[1.1rem] rounded-full bg-white/10 ring-1 ring-white/20 text-[10px] text-ink-100 px-1">
+                  {kilnSourceCount}
                 </span>
               )}
             </button>

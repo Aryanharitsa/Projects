@@ -13,10 +13,17 @@
 > vault has learned about that question since the last time you looked.
 > **Vault** hands your whole second brain back to you as a portable JSON
 > or Markdown ZIP — round-trippable, snapshot-able, Obsidian-readable,
-> no lock-in. **Prism** (new) picks a target — a note, a cluster
+> no lock-in. **Prism** picks a target — a note, a cluster
 > centroid, or an ad-hoc question — and interrogates the entire vault
 > through eight canonical perspectives at once, showing you where your
 > thinking has depth and where it has a hole.
+> **Kiln** (new) takes a cluster or a research question and *compiles a
+> publish-ready manuscript* out of your own atoms — expository /
+> argumentative / narrative / analytical stance, brief / standard / deep
+> length, neutral / first-person / academic voice — with a section
+> skeleton, inline numeric citations back to source notes, pull quotes,
+> a manuscript-health score, and a byte-stable `manuscript_id` so the
+> same source + preset always produces the same draft.
 
 SynapseOS is a personal knowledge system with one opinionated idea:
 **the graph is the product**. You write atomic thoughts; embeddings form
@@ -26,6 +33,98 @@ your second brain on a plate.
 
 No folders. No manual `[[backlinks]]`. No cloud lock-in. Runs on your
 machine in a minute.
+
+---
+
+## What's new — Kiln · manuscript compiler (Day 94)
+
+Every SynapseOS surface up to this point *reads* the vault. Compass
+grows a working answer next to your reading queue. Prism turns one idea
+over through eight lenses. Synthesis paraphrases a cluster into a
+paragraph. Chronicle tells the biography of one cluster. Pulse says
+what changed this week. Spark proposes the next atom to write.
+
+None of them do the last mile every knowledge worker needs the moment
+they've done the reading: **compile the atoms into a publish-ready
+draft.** Pointing at a cluster and asking "give me the essay" was the
+one surface still missing.
+
+Click **🔥 kiln** in the header (a new pill next to Prism) and Kiln
+opens as a full-screen studio. Pick a **source** — a cluster from the
+palette or a research question typed in free-form. Pick a **length**
+(brief / standard / deep — 800 / 1500 / 2800 target words), a
+**stance** (expository / argumentative / narrative / analytical), and
+a **voice** (neutral / first-person / academic). Hit *compile* and
+Kiln fires a byte-stable manuscript directly out of your own atoms.
+
+**Physics — pure stdlib, deterministic**
+
+1. **Source pool.** *Cluster* sources rank cluster members by
+   cosine-to-centroid, then borrow from graph neighbours so a small
+   cluster still fuels a long draft. *Question* sources rank the whole
+   vault by Compass-flavoured relevance
+   (`0.65·cosine + 0.25·jaccard + 0.10·title_hit`).
+2. **Sentence atlas.** Every candidate note is sentence-split; each
+   sentence gets an `info_score` (novelty vs. the vault's DF table), a
+   `claim_score` (hedge/assertive markers), and a
+   `quote_score = length_fit · (0.4 + 0.6·info) · (1 + 0.05·caps)`.
+3. **Skeleton.** One of four scaffolds per stance — argumentative uses
+   `Introduction · Thesis · Evidence · Counter-Argument · Rebuttal ·
+   Conclusion`, narrative uses `Origin · Development · Turning Point ·
+   Present State · Trajectory`, and so on. Each section carries a
+   fingerprint (6–10 seed keywords) and a fixed share of the total
+   word budget (weights sum to 1.0).
+4. **Round-robin auction.** Every round, each section grabs its next
+   top-fit unused sentence. Guarantees no section starves — round-1's
+   first pick lands in every section before any section gets round-2's.
+5. **Coherence walk.** Within a section, sentences are stitched in a
+   greedy nearest-neighbour walk over their term-overlap graph so
+   consecutive sentences share vocabulary.
+6. **Citations.** Every sentence tracks its source note; each note
+   gets one numeric footnote (`[1]`, `[2]`, …) assigned by first
+   appearance. Footnotes render at the bottom with title + note id +
+   reuse count.
+7. **Manuscript health.** Per-section `coverage = words_placed /
+   word_budget`; the headline `health = 100 · mean(coverage)` bands
+   into `thin` (<40) · `draft` (<65) · `ready` (<85) · `ship` (≥85).
+   Also reported: `redundancy_ratio` (mean Jaccard between adjacent
+   paragraphs), `citation_diversity` (1 − max_note_share of all cites),
+   `pull_quote_yield` (top-3 quote_score sentences), and `readability`
+   (simplified Flesch).
+8. **Determinism.** `manuscript_id = SHA-256(config +
+   sorted(note_ids))[:16]`. Same source + same preset ⇒
+   byte-identical manuscript, same footnote order, same health metrics.
+
+**API surface**
+
+| endpoint | verb | returns |
+|---|---|---|
+| `/kiln/presets` | GET | length · stance · voice catalogs |
+| `/kiln/sources` | GET | cluster picker rows (id · label · color · size · terms) |
+| `/kiln/compile` | POST | full manuscript payload |
+| `/kiln/export.md` | POST | portable Markdown draft |
+| `/kiln/seed` | GET | one-call demo compile from largest cluster |
+
+**Frontend** — new `Kiln.tsx` (~700 LOC) rendered as a full-screen
+modal. Three-pane layout: left rail with source picker + length /
+stance / voice pickers + physics panel; center article with the
+compiled manuscript, connectors, pull-quote callouts, footnote
+superscripts that jump to the inspector, and a footnote index; right
+rail with the manuscript-health conic-gradient ring, per-section
+coverage bars, top pull quotes, and the deterministic
+`manuscript_id`. Copy-md and download-md buttons on the header.
+
+**Verification** — `py_compile` clean; FastAPI `TestClient` end-to-end
+smoke over all 5 endpoints (200 on happy paths, 400 on empty question
+/ unknown cluster / unknown preset); determinism check — two identical
+POSTs return byte-equal payloads and matching `manuscript_id`; pnpm
+build clean, all lint gates green.
+
+Net effect: SynapseOS now closes the *read → write → publish* loop.
+Compass grows the working answer. Kiln compiles the finished draft.
+Both surfaces are read-only against your notes (they never write),
+both are deterministic (same input ⇒ same bytes), and both cite every
+sentence back to the atom it came from.
 
 ---
 

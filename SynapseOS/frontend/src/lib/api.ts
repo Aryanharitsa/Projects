@@ -2,6 +2,10 @@ import type {
   AtlasReport,
   AtomCommit,
   ChronicleReport,
+  KilnClusterSource,
+  KilnCompileInput,
+  KilnManuscript,
+  KilnPresets,
   AtomizeCommitResponse,
   AtomizeMode,
   AtomizeResponse,
@@ -561,6 +565,50 @@ export const api = {
         top_k_per_lens: payload.top_k_per_lens ?? 3,
         floor_sim: payload.floor_sim ?? 0.16,
         lens_ids: payload.lens_ids ?? null,
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`${res.status} ${res.statusText}: ${text}`);
+    }
+    return res.text();
+  },
+
+  // ---------------------------------------------------------------- kiln
+
+  kilnPresets: () => j<KilnPresets>(`/kiln/presets`),
+
+  kilnSources: () => j<KilnClusterSource[]>(`/kiln/sources`),
+
+  kilnSeed: () => j<KilnManuscript>(`/kiln/seed`),
+
+  kilnCompile: (payload: KilnCompileInput) =>
+    j<KilnManuscript>(`/kiln/compile`, {
+      method: "POST",
+      body: JSON.stringify({
+        source_kind: payload.source_kind,
+        source_id: payload.source_id ?? null,
+        question: payload.question ?? null,
+        stance: payload.stance ?? "expository",
+        length: payload.length ?? "standard",
+        voice: payload.voice ?? "neutral",
+        include_pull_quotes: payload.include_pull_quotes ?? true,
+      }),
+    }),
+
+  kilnExportMd: async (payload: KilnCompileInput): Promise<string> => {
+    const res = await fetch(`${BASE}/kiln/export.md`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({
+        source_kind: payload.source_kind,
+        source_id: payload.source_id ?? null,
+        question: payload.question ?? null,
+        stance: payload.stance ?? "expository",
+        length: payload.length ?? "standard",
+        voice: payload.voice ?? "neutral",
+        include_pull_quotes: payload.include_pull_quotes ?? true,
       }),
     });
     if (!res.ok) {
