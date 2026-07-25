@@ -15,6 +15,7 @@ import { NoteComposer } from "@/components/NoteComposer";
 import { OrphanRescue } from "@/components/OrphanRescue";
 import { PathFinder } from "@/components/PathFinder";
 import { Prism } from "@/components/Prism";
+import { Kiln } from "@/components/Kiln";
 import { Pulse } from "@/components/Pulse";
 import { Recall } from "@/components/Recall";
 import { SearchBar } from "@/components/SearchBar";
@@ -79,6 +80,8 @@ export default function Page() {
   const [vaultSnapshotCount, setVaultSnapshotCount] = useState<number | null>(null);
   const [prismOpen, setPrismOpen] = useState(false);
   const [prismLensCount, setPrismLensCount] = useState<number | null>(null);
+  const [kilnOpen, setKilnOpen] = useState(false);
+  const [kilnSourceCount, setKilnSourceCount] = useState<number | null>(null);
   const [composerDraft, setComposerDraft] = useState<NoteDraft | null>(null);
 
   // Trails — the active trail (when the player is open) flows up here
@@ -332,6 +335,24 @@ export default function Page() {
     };
   }, []);
 
+  // Kiln badge — number of compilable cluster sources. Refreshed when
+  // the graph mutates because clusters can split, merge, or emerge as
+  // notes are added.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .kilnSources()
+      .then((rows) => {
+        if (!cancelled) setKilnSourceCount(rows.length);
+      })
+      .catch(() => {
+        if (!cancelled) setKilnSourceCount(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [graph]);
+
   // Vault badge — how many local snapshots the user has frozen. Cheap
   // probe (one row per snapshot) so we can render the count next to the
   // header pill without opening the modal.
@@ -483,6 +504,8 @@ export default function Page() {
         vaultSnapshotBadge={vaultSnapshotCount ?? undefined}
         onOpenPrism={() => setPrismOpen(true)}
         prismLensCount={prismLensCount ?? undefined}
+        onOpenKiln={() => setKilnOpen(true)}
+        kilnSourceCount={kilnSourceCount ?? undefined}
       />
 
       <DailyBrief
@@ -689,6 +712,20 @@ export default function Page() {
             tags: draft.tags,
           })
         }
+      />
+
+      <Kiln
+        open={kilnOpen}
+        onClose={() => setKilnOpen(false)}
+        seedClusterId={selected?.community ?? null}
+        onSelectNote={(id) => {
+          const real = nodes.find((n) => n.id === id);
+          if (real) {
+            setSelected(real);
+            setIsolated(null);
+            setKilnOpen(false);
+          }
+        }}
       />
 
       <div className="mx-auto w-full max-w-[1600px] px-6 py-6 grid grid-cols-12 gap-6 flex-1">

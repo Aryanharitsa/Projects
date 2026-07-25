@@ -1127,3 +1127,109 @@ export type PrismComputeInput = {
   floor_sim?: number;
   lens_ids?: PrismLensId[] | null;
 };
+
+// ---------------------------------------------------------------- kiln
+
+export type KilnLengthId = "brief" | "standard" | "deep";
+export type KilnStanceId = "expository" | "argumentative" | "narrative" | "analytical";
+export type KilnVoiceId = "neutral" | "first_person" | "academic";
+export type KilnSourceKind = "cluster" | "question";
+export type KilnHealthBand = "thin" | "draft" | "ready" | "ship";
+
+export type KilnLengthPreset = { id: KilnLengthId; label: string; words: number };
+export type KilnStancePresetSection = { id: string; label: string; weight: number };
+export type KilnStancePreset = {
+  id: KilnStanceId;
+  label: string;
+  tagline: string;
+  section_ids: string[];
+  sections: KilnStancePresetSection[];
+};
+export type KilnVoicePreset = { id: KilnVoiceId; label: string; opener: string };
+export type KilnPresets = {
+  length: KilnLengthPreset[];
+  stance: KilnStancePreset[];
+  voice: KilnVoicePreset[];
+};
+
+export type KilnClusterSource = {
+  kind: "cluster";
+  id: number;
+  label: string;
+  color: string;
+  size: number;
+  terms: string[];
+};
+
+export type KilnPlacedSentence = {
+  text: string;
+  note_id: number;
+  footnote: number;
+  quote_score: number;
+  is_pull_quote: boolean;
+};
+
+export type KilnSection = {
+  id: string;
+  label: string;
+  lead_in: string;
+  body_paragraphs: KilnPlacedSentence[][];
+  pull_quote: KilnPlacedSentence | null;
+  word_count: number;
+  word_budget: number;
+  coverage: number;
+  fingerprint_hits: number;
+  sentence_count: number;
+};
+
+export type KilnFootnote = {
+  number: number;
+  note_id: number;
+  title: string;
+  reuse_count: number;
+  cluster_id: number | null;
+  cluster_color: string | null;
+};
+
+export type KilnHealth = {
+  score: number;
+  band: KilnHealthBand;
+  coverage_mean: number;
+  coverage_min: number;
+  coverage_max: number;
+  redundancy_ratio: number;
+  citation_diversity: number;
+  readability_flesch: number;
+  evidence_density: number;
+};
+
+export type KilnManuscript = {
+  manuscript_id: string;
+  title: string;
+  subtitle: string;
+  opener: string;
+  stance: KilnStanceId;
+  length: KilnLengthId;
+  voice: KilnVoiceId;
+  source_kind: KilnSourceKind;
+  source_id: number | string | null;
+  source_label: string;
+  target_word_count: number;
+  actual_word_count: number;
+  sections: KilnSection[];
+  footnotes: KilnFootnote[];
+  health: KilnHealth;
+  pull_quotes: KilnPlacedSentence[];
+  stats: Record<string, unknown>;
+  config: Record<string, unknown>;
+};
+
+export type KilnCompileInput = {
+  source_kind: KilnSourceKind;
+  source_id?: number | null;
+  question?: string | null;
+  stance?: KilnStanceId;
+  length?: KilnLengthId;
+  voice?: KilnVoiceId;
+  include_pull_quotes?: boolean;
+};
