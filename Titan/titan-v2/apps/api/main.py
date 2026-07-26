@@ -1204,3 +1204,108 @@ async def aml_codex_export(
         if r.status_code >= 400:
             raise HTTPException(status_code=r.status_code, detail=r.text)
         return PlainTextResponse(r.text, media_type="text/markdown; charset=utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Docket proxies — cross-jurisdictional filing clock (round-20, day-95)
+# ---------------------------------------------------------------------------
+
+
+async def _docket_get(path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{AML_SVC}{path}", params=params or {})
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail", r.text)
+            except Exception:
+                detail = r.text
+            raise HTTPException(status_code=r.status_code, detail=detail)
+        return r.json()
+
+
+async def _docket_post(path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.post(f"{AML_SVC}{path}", json=payload)
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail", r.text)
+            except Exception:
+                detail = r.text
+            raise HTTPException(status_code=r.status_code, detail=detail)
+        return r.json()
+
+
+@app.get("/aml/docket/rules")
+async def aml_docket_rules() -> Dict[str, Any]:
+    return await _docket_get("/aml/docket/rules")
+
+
+@app.get("/aml/docket/sample")
+async def aml_docket_sample(seed: bool = True) -> Dict[str, Any]:
+    return await _docket_get("/aml/docket/sample", {"seed": str(seed).lower()})
+
+
+@app.post("/aml/docket/init")
+async def aml_docket_init(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return await _docket_post("/aml/docket/init", payload)
+
+
+@app.get("/aml/docket/queue")
+async def aml_docket_queue(
+    jurisdiction: Optional[str] = None,
+    band: Optional[str] = None,
+    state: Optional[str] = None,
+) -> Dict[str, Any]:
+    params: Dict[str, Any] = {}
+    if jurisdiction:
+        params["jurisdiction"] = jurisdiction
+    if band:
+        params["band"] = band
+    if state:
+        params["state"] = state
+    return await _docket_get("/aml/docket/queue", params)
+
+
+@app.get("/aml/docket/campaigns")
+async def aml_docket_campaigns() -> Dict[str, Any]:
+    return await _docket_get("/aml/docket/campaigns")
+
+
+@app.get("/aml/docket/case/{case_id}")
+async def aml_docket_case(case_id: str) -> Dict[str, Any]:
+    return await _docket_get(f"/aml/docket/case/{case_id}")
+
+
+@app.get("/aml/docket/{docket_id}")
+async def aml_docket_get(docket_id: str) -> Dict[str, Any]:
+    return await _docket_get(f"/aml/docket/{docket_id}")
+
+
+@app.post("/aml/docket/{docket_id}/advance")
+async def aml_docket_advance(docket_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    return await _docket_post(f"/aml/docket/{docket_id}/advance", payload)
+
+
+@app.post("/aml/docket/{docket_id}/extend")
+async def aml_docket_extend(docket_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    return await _docket_post(f"/aml/docket/{docket_id}/extend", payload)
+
+
+@app.post("/aml/docket/{docket_id}/receipt")
+async def aml_docket_receipt(docket_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    return await _docket_post(f"/aml/docket/{docket_id}/receipt", payload)
+
+
+@app.post("/aml/docket/{docket_id}/withdraw")
+async def aml_docket_withdraw(docket_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    return await _docket_post(f"/aml/docket/{docket_id}/withdraw", payload)
+
+
+@app.get("/aml/docket/{docket_id}/export.md")
+async def aml_docket_export(docket_id: str):
+    from fastapi.responses import PlainTextResponse
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{AML_SVC}/aml/docket/{docket_id}/export.md")
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return PlainTextResponse(r.text, media_type="text/markdown; charset=utf-8")

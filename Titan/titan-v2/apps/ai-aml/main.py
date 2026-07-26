@@ -132,6 +132,21 @@ GET    /aml/codex/sample                 bundled demo account report + composed 
 POST   /aml/codex/compose                caller-supplied account report → cited narrative
 GET    /aml/codex/case/{case_id}         compose from a case's snapshot (redact toggle)
 GET    /aml/codex/export.md              paste-able markdown SAR draft (sample or case_id)
+
+Docket — cross-jurisdictional filing clock & dispatcher (round-20, day-95)
+--------------------------------------------------------------------------
+GET    /aml/docket/rules                 statute registry, workflow shapes, escalation cutoffs
+GET    /aml/docket/sample                bundled six-case / nine-regulator demo
+POST   /aml/docket/init                  detect jurisdictions & materialise filings for a case
+GET    /aml/docket/queue                 priority-ordered active dockets (filterable)
+GET    /aml/docket/campaigns             multi-jurisdictional filings clustered by case
+GET    /aml/docket/case/{case_id}        every docket for a specific case
+GET    /aml/docket/{docket_id}           one docket + burn + next action + priority
+POST   /aml/docket/{docket_id}/advance   advance the current workflow step (attester + note)
+POST   /aml/docket/{docket_id}/extend    take a statutory extension where allowed
+POST   /aml/docket/{docket_id}/receipt   attach regulator ack + chain-of-custody hash
+POST   /aml/docket/{docket_id}/withdraw  withdraw a docket with reason
+GET    /aml/docket/{docket_id}/export.md paste-able markdown filing memo
 """
 
 from __future__ import annotations
@@ -145,6 +160,7 @@ from pydantic import BaseModel, Field
 import backtest as backtest_engine
 import cases as case_store
 import codex as codex_engine
+import docket as docket_engine
 import drift as drift_engine
 import horizon as horizon_engine
 import lineage as lineage_engine
@@ -161,7 +177,7 @@ import sar as sar_engine
 import triage as triage_engine
 import typology as typology_engine
 
-ENGINE_VERSION = "titan-aml/1.17.0"
+ENGINE_VERSION = "titan-aml/1.18.0"
 
 app = FastAPI(
     title="TITAN AML",
@@ -1887,5 +1903,228 @@ def codex_export(
 
     return PlainTextResponse(
         codex_engine.to_markdown(codex),
+        media_type="text/markdown; charset=utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Docket — cross-jurisdictional filing clock & dispatcher (round-20, day-95)
+# ---------------------------------------------------------------------------
+
+
+class DocketInitReq(BaseModel):
+    case_id: Optional[str] = None
+    case: Optional[Dict[str, Any]] = None
+    force: bool = False
+
+
+class DocketAdvanceReq(BaseModel):
+    step: str
+    attester: str = Field(..., min_length=1)
+    note: Optional[str] = ""
+
+
+class DocketExtendReq(BaseModel):
+    reason: str = Field(..., min_length=1)
+    attester: str = Field(..., min_length=1)
+
+
+class DocketReceiptReq(BaseModel):
+    ack_id: str = Field(..., min_length=1)
+    officer: str = Field(..., min_length=1)
+    channel: str = "regulator_portal"
+    note: Optional[str] = ""
+
+
+class DocketWithdrawReq(BaseModel):
+    reason: str = Field(..., min_length=1)
+    attester: str = Field(..., min_length=1)
+
+
+@app.get("/aml/docket/rules")
+def docket_rules() -> Dict[str, Any]:
+    """Auditor-facing dump — every jurisdictional window, workflow step,
+    escalation cutoff, and priority weight the engine touches."""
+    return {"ok": True, "engine": ENGINE_VERSION, **docket_engine.get_rules()}
+
+
+@app.get("/aml/docket/sample")
+def docket_sample(seed: bool = Query(default=True)) -> Dict[str, Any]:
+    """Bundled demo — six fictional cases dispatched across nine
+    jurisdictions.  Seeds the store idempotently if ``seed=True``."""
+    if seed:
+        docket_engine.seed_sample(force=True)
+    payload = docket_engine.sample()
+    return {"ok": True, "engine": ENGINE_VERSION, **payload}
+
+
+@app.post("/aml/docket/init")
+def docket_init(req: DocketInitReq = Body(...)) -> Dict[str, Any]:
+    """Materialise dockets for the detected jurisdictions of a case.
+
+    Body accepts either an explicit ``case`` dict (with an ``id`` and a
+    ``snapshot``) or a ``case_id`` that resolves against the case
+    store."""
+    case = req.case
+    if not case and req.case_id:
+        stored = case_store.get_case(req.case_id, with_events=False)
+        if not stored:
+            raise HTTPException(status_code=404, detail=f"case not found: {req.case_id}")
+        case = stored
+    if not case:
+        raise HTTPException(status_code=400,
+                            detail="either case or case_id required")
+    try:
+        dockets = docket_engine.init_from_case(case, force=bool(req.force))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "case_id": case.get("id") or case.get("case_id"),
+        "dockets": [docket_engine.get_report(d.id) for d in dockets],
+    }
+
+
+@app.get("/aml/docket/queue")
+def docket_queue(
+    jurisdiction: Optional[str] = Query(default=None),
+    band: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """Priority-ordered active dockets across the whole store."""
+    reports = docket_engine.queue(
+        jurisdiction=jurisdiction, band=band, state=state
+    )
+    payload = [docket_engine._serialise_report(r) for r in reports]
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "count": len(payload),
+        "queue": payload,
+    }
+
+
+@app.get("/aml/docket/campaigns")
+def docket_campaigns() -> Dict[str, Any]:
+    """Cluster multi-jurisdictional filings that share a case into a
+    single campaign."""
+    camps = docket_engine.campaigns()
+    payload = [docket_engine._serialise_campaign(c) for c in camps]
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "count": len(payload),
+        "campaigns": payload,
+    }
+
+
+@app.get("/aml/docket/case/{case_id}")
+def docket_for_case(case_id: str) -> Dict[str, Any]:
+    """All dockets registered against a given case id."""
+    reports = docket_engine.list_by_case(case_id)
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "case_id": case_id,
+        "count": len(reports),
+        "dockets": reports,
+    }
+
+
+@app.get("/aml/docket/{docket_id}")
+def docket_get(docket_id: str) -> Dict[str, Any]:
+    report = docket_engine.get_report(docket_id)
+    if not report:
+        raise HTTPException(status_code=404, detail=f"docket not found: {docket_id}")
+    return {"ok": True, "engine": ENGINE_VERSION, "report": report}
+
+
+@app.post("/aml/docket/{docket_id}/advance")
+def docket_advance(docket_id: str, req: DocketAdvanceReq = Body(...)) -> Dict[str, Any]:
+    docket = docket_engine.STORE.get(docket_id)
+    if not docket:
+        raise HTTPException(status_code=404, detail=f"docket not found: {docket_id}")
+    try:
+        docket_engine.advance(
+            docket, req.step, attester=req.attester, note=req.note or ""
+        )
+    except docket_engine.DocketStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "report": docket_engine.get_report(docket_id),
+    }
+
+
+@app.post("/aml/docket/{docket_id}/extend")
+def docket_extend(docket_id: str, req: DocketExtendReq = Body(...)) -> Dict[str, Any]:
+    docket = docket_engine.STORE.get(docket_id)
+    if not docket:
+        raise HTTPException(status_code=404, detail=f"docket not found: {docket_id}")
+    try:
+        docket_engine.request_extension(
+            docket, reason=req.reason, attester=req.attester
+        )
+    except docket_engine.DocketStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "report": docket_engine.get_report(docket_id),
+    }
+
+
+@app.post("/aml/docket/{docket_id}/receipt")
+def docket_receipt(docket_id: str, req: DocketReceiptReq = Body(...)) -> Dict[str, Any]:
+    docket = docket_engine.STORE.get(docket_id)
+    if not docket:
+        raise HTTPException(status_code=404, detail=f"docket not found: {docket_id}")
+    try:
+        docket_engine.attach_receipt(
+            docket,
+            ack_id=req.ack_id,
+            officer=req.officer,
+            channel=req.channel or "regulator_portal",
+            note=req.note or "",
+        )
+    except docket_engine.DocketStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "report": docket_engine.get_report(docket_id),
+    }
+
+
+@app.post("/aml/docket/{docket_id}/withdraw")
+def docket_withdraw(docket_id: str, req: DocketWithdrawReq = Body(...)) -> Dict[str, Any]:
+    docket = docket_engine.STORE.get(docket_id)
+    if not docket:
+        raise HTTPException(status_code=404, detail=f"docket not found: {docket_id}")
+    try:
+        docket_engine.withdraw(
+            docket, reason=req.reason, attester=req.attester
+        )
+    except docket_engine.DocketStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {
+        "ok": True,
+        "engine": ENGINE_VERSION,
+        "report": docket_engine.get_report(docket_id),
+    }
+
+
+@app.get("/aml/docket/{docket_id}/export.md", response_class=None)
+def docket_export(docket_id: str):
+    from fastapi.responses import PlainTextResponse
+
+    docket = docket_engine.STORE.get(docket_id)
+    if not docket:
+        raise HTTPException(status_code=404, detail=f"docket not found: {docket_id}")
+    report = docket_engine.report_for(docket)
+    return PlainTextResponse(
+        docket_engine.to_markdown(report),
         media_type="text/markdown; charset=utf-8",
     )

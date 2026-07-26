@@ -22,6 +22,7 @@ const NAV: { href: string; label: string; pill?: "cases" }[] = [
   { href: "/triage", label: "Triage" },
   { href: "/nexus", label: "Nexus" },
   { href: "/codex", label: "Codex" },
+  { href: "/docket", label: "Docket" },
   { href: "/drift", label: "Drift" },
   { href: "/validation", label: "Validation" },
   { href: "/cases", label: "Cases", pill: "cases" },
