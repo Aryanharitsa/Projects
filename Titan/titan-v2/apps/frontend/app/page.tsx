@@ -74,6 +74,14 @@ const FEATURES = [
     cta: "Compose a draft",
   },
   {
+    href: "/docket",
+    title: "Docket",
+    eyebrow: "Filing clock · nine regulators",
+    body: "Codex writes the narrative. Docket owns the last mile — jurisdictional dispatch, statute-clause deadlines, workflow states (QC → Legal → MLRO → Filed → Receipted), extension math, and the chain-of-custody hash for the regulator receipt. Cross-jurisdictional cases roll up into one campaign so two filings from the same evidence never disagree.",
+    accent: "from-rose-400/25 via-teal-400/15 to-transparent",
+    cta: "Open the queue",
+  },
+  {
     href: "/kyc",
     title: "KYC Pipeline",
     eyebrow: "Identity",

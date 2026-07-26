@@ -13,6 +13,60 @@ narrative — turning a wall of factor bars into "this looks like
 smurfing — here's the 86% confidence, here's the contributing evidence,
 here's the freeze-and-investigate paragraph".
 
+> **Day-95 — Docket · cross-jurisdictional filing clock & dispatcher.**
+> Every prior TITAN surface answers a *decision* question. Docket owns
+> the *operational* one: **which regulator gets the filing, how many
+> hours until statute expiry, who owns the next hand-off, and what
+> happens the moment the clock crosses amber**. New
+> `apps/ai-aml/docket.py` (~1,150 LOC, pure stdlib, **zero new deps**)
+> ships a nine-regulator statute registry — **US-FinCEN · UK-NCA ·
+> AU-AUSTRAC · CA-FINTRAC · SG-STRO · IN-FIU · DE-BaFin · HK-JFIU ·
+> UN-1267** — each declared with the CFR / AML-CTF-Act / POCA / PMLA /
+> GwG clause its filing window derives from, the workflow shape
+> (`draft → qc_review → legal/bsao_signoff → mlro_signoff → filed →
+> receipted`), and the extension math where the statute permits one
+> (US-FinCEN +30d, no extension elsewhere). `detect_jurisdictions()`
+> walks the case snapshot's subject country, counterparty geos,
+> transaction currencies, and sanctions-list hits — an OFAC-SDN hit
+> *always* triggers FinCEN, an OFSI hit UK-NCA, a UN-1267 hit the UN
+> Sanctions Committee, and each dispatch decision is annotated with
+> the exact trigger reason for the audit trail. Every mutation
+> (`advance`, `request_extension`, `attach_receipt`, `withdraw`)
+> re-stamps a **chain-of-custody SHA-256 hash** over the stable
+> payload, so a regulator receipt can be verified back to the state
+> that produced it. Burn is deterministic —
+> `burn = (now − discovered) / (deadline − discovered)` — with hard
+> green/amber/red/breach cutoffs at 0.50/0.80/1.00, and the priority
+> queue sorts by
+> `band·100 + jurisdiction·40 + backlog·20 + risk·25`. Multi-
+> jurisdictional filings from the same case cluster into a **campaign**
+> so an MLRO seeing FinCEN + NCA + BaFin on one subject reads them as
+> one file with three clocks, not three unrelated queues. Surfaces at
+> `/aml/docket/{rules, sample, init, queue, campaigns, case/{id},
+> {docket_id}, {docket_id}/advance, /extend, /receipt, /withdraw,
+> /export.md}` behind the gateway.
+>
+> **Surface** — new `/docket` route between Codex and Drift. Worst-band
+> radial hero (green → amber → red → breach) with four band-tile
+> counters, four aggregate tiles (active dockets · jurisdictions in
+> play · filings due <1h · hottest campaign), and a filter rail for
+> jurisdiction × band × state × text search. Two-column workbench:
+> **priority queue** (left) with per-docket cards showing subject
+> chip + jurisdictional flag + burn ring + workflow gantt strip +
+> effective-deadline / time-remaining / next-action tiles, and a
+> **detail pane** (right) with the statute clause quoted verbatim,
+> dispatch triggers as chips, full workflow gantt with per-step
+> attester + timestamp + note, action buttons (advance the active
+> step, take the statutory extension where allowed, attach the
+> regulator receipt, withdraw), the escalation ladder
+> (`analyst → qc → mlro → bsao → head_of_compliance → CCO →
+> regulator_liaison`), a live audit log, and the chain-of-custody
+> hash. A **campaigns** section rolls up multi-filing cases as a
+> single card with N side-by-side burn bars. Rules footer dumps the
+> whole statute registry — every window, every extension, every
+> workflow, and every citation — for auditor review. AML:
+> `titan-aml/1.18.0` · Docket: `titan-docket/1.0.0`.
+
 > **Day-90 — Codex · evidence-cited SAR narrative composer.**
 > Every prior TITAN surface answers *"what is the risk here?"*. Codex
 > answers the question a compliance officer actually has to file:
@@ -783,6 +837,18 @@ here's the freeze-and-investigate paragraph".
 | **Codex compose** | `POST /aml/codex/compose` | Caller-supplied `account_report` → fully cited narrative. `redact` toggles subject / counterparty masking; `include_zero_factors` shows every detector under §5 |
 | **Codex case** | `GET  /aml/codex/case/{case_id}` | Composes off the case store's frozen snapshot — the same shape the analyst saw at triage time, not any post-hoc mutation |
 | **Codex export** | `GET  /aml/codex/export.md` | Paste-into-your-case-note markdown SAR draft with the quality checklist rendered inline (works over the sample or a specific `case_id`) |
+| **Docket rules** | `GET  /aml/docket/rules` | Nine-regulator statute registry with the CFR / AML-CTF / POCA / PMLA / GwG clause every window derives from, workflow shapes, extension math, escalation cutoffs, and the priority-queue weights |
+| **Docket sample** | `GET  /aml/docket/sample` | Bundled six-case demo exercising every dispatch path (subject-geo, counterparty-geo, currency, sanctions-list) across ten dockets and six campaigns; a couple of dockets ship pre-advanced so the demo shows more than a fresh queue |
+| **Docket init** | `POST /aml/docket/init` | Given a case (or `case_id` resolved through the case store), infer jurisdictions from the frozen snapshot and materialise one docket per hit — each annotated with the trigger provenance for the audit trail |
+| **Docket queue** | `GET  /aml/docket/queue` | Priority-ordered active dockets, filterable by `jurisdiction`, `band`, and `state`, sorted by `band·100 + jurisdiction·40 + backlog·20 + risk·25` |
+| **Docket campaigns** | `GET  /aml/docket/campaigns` | Multi-jurisdictional filings clustered by case so an MLRO sees FinCEN + NCA + BaFin on one subject as a single card with three burn bars |
+| **Docket detail** | `GET  /aml/docket/{docket_id}` | Full docket + statute clause + dispatch triggers + burn + next-action + priority score + audit trail + chain-of-custody hash |
+| **Docket advance** | `POST /aml/docket/{docket_id}/advance` | Advance the active workflow step (`draft → qc_review → legal/bsao_signoff → mlro_signoff → filed → receipted`) with attester + optional note; state machine enforces in-order progression |
+| **Docket extend** | `POST /aml/docket/{docket_id}/extend` | Take the statutory extension where the regulator allows one (US-FinCEN +30d); every other jurisdiction 409s with the statute clause explaining why |
+| **Docket receipt** | `POST /aml/docket/{docket_id}/receipt` | Attach the regulator acknowledgement (ack-id, filing officer, channel) — re-stamps a payload-hash pinned to the docket state that produced it and closes the docket |
+| **Docket withdraw** | `POST /aml/docket/{docket_id}/withdraw` | Withdraw a docket with reason (e.g. duplicate of another campaign filing); state → `withdrawn` with an audit entry |
+| **Docket case** | `GET  /aml/docket/case/{case_id}` | Every docket registered against a specific case — used by the case-detail panel to render multi-filing state inline |
+| **Docket export** | `GET  /aml/docket/{docket_id}/export.md` | Paste-into-your-case-note filing memo — statute clause quoted verbatim, workflow gantt as a table, escalation path, receipt block, chain-of-custody hash |
 
 The Next.js frontend at `:3000` is the human surface. It only talks to the
 gateway at `:8000`, which fans out to `ai-ocr` (8001), `ai-aml` (8002), and
@@ -1442,6 +1508,7 @@ defensible to a regulator the same way a rule-based alert is.
 | `/precedent` | **(new — day-70)** Case-precedent console: verdict-accent-tinted hero banner with recommendation label + rationale, 4-tile aggregate strip (precedent count · Laplace-smoothed P(SAR) · median time-to-resolve · corpus considered), searchable priority-tinted candidate picker (open/review queue, or include-closed for audit), Bayesian posterior bar with 50/50 base-rate reference and per-disposition counts, `k` precedent cards each rendering a conic similarity ring + disposition/band/typology chips + top firing factors + block-attribution driver bars + top-6 axis delta chips against the query, and a one-click "precedent memo" markdown export. Includes a "seed demo portfolio" affordance for fresh installs |
 | `/drift` | **(new — day-40)** Behavioral-drift console: verdict-tinted hero ring with plain-English narrative + recommended action, 10-axis polar fingerprint (baseline ring on the outer rim, drift dents inward), baseline-vs-current window cards, ranked per-dimension breakdown with score × weight × contribution bars, baseline-vs-current hour-of-day and day-of-week distribution overlays, rolling-KS change-point timeline with onset pulse, and counterparty contribution table flagging new entrants and sudden-activity spikes. Portfolio mode adds a 6-tile summary banner + a ranked left rail that swaps the active report on click |
 | `/validation` | Model-validation console: verdict banner, six headline tiles (ROC AUC · avg precision · recommended cut · recall/alert-rate @ rec · base rate, each with Δ-vs-canonical when you tune), an interactive confusion matrix + ROC curve + scrubable metric-sweep (precision/recall/Fβ/alert-rate vs threshold), ranked per-detector discrimination bars, the scored-account ledger with per-row outcome chips, and a live weight-tuning panel that re-validates a hypothesis |
+| `/docket` | **(new — day-95)** Cross-jurisdictional filing clock: worst-band radial hero + green/amber/red/breach counters, four aggregate tiles (active dockets · jurisdictions in play · filings due <1h · hottest campaign), filter rail (jurisdiction × band × state × text search), priority queue with per-card SLA-burn ring + workflow gantt strip + effective-deadline / time-remaining / next-action tiles, right-hand detail pane with statute clause quoted verbatim, dispatch triggers as chips, workflow gantt with per-step attester + timestamp + note, action buttons (advance · extend · receipt · withdraw), escalation ladder, live audit log, chain-of-custody hash, campaigns section rolling up multi-jurisdictional filings as side-by-side burn bars, and a rules footer dumping the whole nine-regulator statute registry |
 | `/cases` | Kanban-style queue: 6-tile stats banner, priority swim lanes (critical/high/medium), low-priority collapsed list, search + assignee + SLA filters, live nav badge |
 | `/cases/{id}` | Big alert ring, priority/SLA pills, **typology badge in the header**, frozen evidence snapshot (factor bars + tx graph), **`TypologyPanel`** with full breakdown (confidence ring, ranked evidence bars, auto-narrative, recommended action), **network panel** auto-running entity resolution + propagation + member-aware attribution + "if cleared" deltas on the case's snapshot, sanctions hits panel, status workflow buttons, assignment widget, note composer, full **timeline** rail (now renders `typology_assigned` events with the badge), attached SAR with collapsible markdown view |
 | `/watchlist` | Batch screening (paste names, set jurisdiction prior + similarity floor), per-query result cards with a `SimilarityRing` and component-level breakdown, plus a searchable browse view of the bundled watchlist |

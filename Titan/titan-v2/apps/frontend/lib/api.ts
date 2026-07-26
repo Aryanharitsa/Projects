@@ -3189,3 +3189,255 @@ export function codexExportUrl(opts: {
   qs.set("redact", opts.redact ? "true" : "false");
   return `${API_BASE}/aml/codex/export.md?${qs.toString()}`;
 }
+
+
+// ---------------------------------------------------------------------------
+// Docket — cross-jurisdictional filing clock & dispatcher (round-20, day-95)
+// ---------------------------------------------------------------------------
+
+export type DocketBand = "green" | "amber" | "red" | "breach";
+export type DocketState = "active" | "filed" | "closed" | "withdrawn" | "breach";
+export type DocketStepStatus = "pending" | "in_progress" | "completed" | "skipped";
+
+export type DocketDispatchTrigger = {
+  kind: string;
+  value: string;
+  reason: string;
+  source: string;
+};
+
+export type DocketWorkflowStep = {
+  name: string;
+  role: string;
+  label: string;
+  detail: string;
+  window_share: number;
+  started_at?: string | null;
+  completed_at?: string | null;
+  attester?: string | null;
+  note?: string | null;
+  status: DocketStepStatus;
+};
+
+export type DocketReceipt = {
+  ack_id: string;
+  filed_at: string;
+  channel: string;
+  officer: string;
+  payload_hash: string;
+  note?: string;
+};
+
+export type DocketPayload = {
+  id: string;
+  case_id: string;
+  campaign_id: string;
+  jurisdiction: string;
+  subject_name: string;
+  subject_id: string;
+  risk_score: number;
+  band_risk: string;
+  typology?: string | null;
+  discovered_at: string;
+  filing_form: string;
+  citation: string;
+  initial_deadline: string;
+  effective_deadline: string;
+  extension_used: boolean;
+  extension_days: number;
+  state: DocketState;
+  triggers: DocketDispatchTrigger[];
+  workflow: DocketWorkflowStep[];
+  receipt: DocketReceipt | null;
+  hash: string;
+  created_at: string;
+  audit: Array<{ at: string; actor: string; action: string; detail?: string; note?: string }>;
+};
+
+export type DocketBurn = {
+  burn: number;
+  band: DocketBand;
+  band_meta: { label: string; accent: string; action: string; detail: string };
+  hours_remaining: number;
+  days_remaining: number;
+  workflow_progress: number;
+  escalation_path: string[];
+};
+
+export type DocketNextAction = {
+  step: string;
+  role: string;
+  reason: string;
+  urgency: "low" | "medium" | "high" | "critical";
+  due_iso: string;
+};
+
+export type DocketReport = {
+  docket: DocketPayload;
+  burn: DocketBurn;
+  next_action: DocketNextAction;
+  priority_score: number;
+};
+
+export type DocketCampaign = {
+  campaign_id: string;
+  subject_name: string;
+  worst_band: DocketBand;
+  total_priority: number;
+  jurisdictions: string[];
+  dockets: DocketReport[];
+};
+
+export type DocketJurisdiction = {
+  code: string;
+  label: string;
+  regulator: string;
+  country: string;
+  flag: string;
+  form: string;
+  filing_window_days: number;
+  business_days_only: boolean;
+  extension_days: number;
+  extension_conditions: string;
+  citation: string;
+  workflow: string[];
+  priority_weight: number;
+  geo_triggers: string[];
+  currency_triggers: string[];
+  sanctions_list_triggers: string[];
+  accent: string;
+};
+
+export type DocketRules = {
+  engine: string;
+  escalation_cutoffs: Record<string, number>;
+  band_meta: Record<DocketBand, { label: string; accent: string; action: string; detail: string }>;
+  workflow_steps: Record<string, {
+    label: string;
+    role: string;
+    window_share: number;
+    detail: string;
+  }>;
+  jurisdictions: DocketJurisdiction[];
+  sanctions_dispatch: Record<string, string>;
+  priority_weights: {
+    band: Record<DocketBand, number>;
+    band_scalar: number;
+    jurisdiction_scalar: number;
+    workflow_backlog_scalar: number;
+    campaign_scalar: number;
+    risk_scalar: number;
+  };
+};
+
+export type DocketSampleResponse = {
+  ok: boolean;
+  engine: string;
+  queue: DocketReport[];
+  campaigns: DocketCampaign[];
+  counts: {
+    dockets: number;
+    campaigns: number;
+    bands: Record<DocketBand, number>;
+  };
+};
+
+export async function getDocketRules(): Promise<DocketRules> {
+  const r = await fetch(`${API_BASE}/aml/docket/rules`);
+  const j = await r.json();
+  return j;
+}
+
+export async function getDocketSample(seed = true): Promise<DocketSampleResponse> {
+  const r = await fetch(`${API_BASE}/aml/docket/sample?seed=${seed ? "true" : "false"}`);
+  return r.json();
+}
+
+export async function getDocketQueue(opts: {
+  jurisdiction?: string;
+  band?: string;
+  state?: string;
+} = {}): Promise<{ ok: boolean; count: number; queue: DocketReport[] }> {
+  const qs = new URLSearchParams();
+  if (opts.jurisdiction) qs.set("jurisdiction", opts.jurisdiction);
+  if (opts.band) qs.set("band", opts.band);
+  if (opts.state) qs.set("state", opts.state);
+  const r = await fetch(`${API_BASE}/aml/docket/queue?${qs.toString()}`);
+  return r.json();
+}
+
+export async function getDocketCampaigns(): Promise<{ ok: boolean; count: number; campaigns: DocketCampaign[] }> {
+  const r = await fetch(`${API_BASE}/aml/docket/campaigns`);
+  return r.json();
+}
+
+export async function advanceDocket(docketId: string, body: {
+  step: string;
+  attester: string;
+  note?: string;
+}): Promise<{ ok: boolean; report: DocketReport }> {
+  const r = await fetch(`${API_BASE}/aml/docket/${docketId}/advance`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `advance failed (${r.status})`);
+  }
+  return r.json();
+}
+
+export async function extendDocket(docketId: string, body: {
+  reason: string;
+  attester: string;
+}): Promise<{ ok: boolean; report: DocketReport }> {
+  const r = await fetch(`${API_BASE}/aml/docket/${docketId}/extend`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `extension failed (${r.status})`);
+  }
+  return r.json();
+}
+
+export async function receiptDocket(docketId: string, body: {
+  ack_id: string;
+  officer: string;
+  channel?: string;
+  note?: string;
+}): Promise<{ ok: boolean; report: DocketReport }> {
+  const r = await fetch(`${API_BASE}/aml/docket/${docketId}/receipt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `receipt failed (${r.status})`);
+  }
+  return r.json();
+}
+
+export async function withdrawDocket(docketId: string, body: {
+  reason: string;
+  attester: string;
+}): Promise<{ ok: boolean; report: DocketReport }> {
+  const r = await fetch(`${API_BASE}/aml/docket/${docketId}/withdraw`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `withdraw failed (${r.status})`);
+  }
+  return r.json();
+}
+
+export function docketExportUrl(docketId: string): string {
+  return `${API_BASE}/aml/docket/${docketId}/export.md`;
+}
