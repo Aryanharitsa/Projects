@@ -35,6 +35,7 @@ from theme import (
     render_echo, render_echo_empty,
     render_prism, render_prism_empty,
     render_odyssey, render_odyssey_empty,
+    render_almanac, render_almanac_empty,
 )
 import companion as cp
 import itinerary as itn
@@ -50,6 +51,7 @@ import odyssey as ody
 import nomad as nmd
 import convoy as cvy
 import ledger as ldg
+import almanac as alm
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -343,7 +345,7 @@ if role == "Tourist App":
         "Pulse", "Beacon", "Map", "Plan Route", "Itinerary", "Live Trip", "Forecast",
         "Advisory", "Compass", "StaySafe", "Sentinel", "Refuge", "Tempo",
         "Report Hazard", "Alerts", "SOS", "Trip Log", "Echo", "Prism", "Odyssey",
-        "Nomad", "Convoy", "Ledger",
+        "Nomad", "Convoy", "Ledger", "Almanac",
     ]
     tabs = st.tabs(tab_labels)
 
@@ -4133,6 +4135,141 @@ if role == "Tourist App":
                 st.markdown(ldg.to_markdown(ledger_report))
             with t_ldg_json:
                 st.code(ldg.to_json(ledger_report, indent=2), language="json")
+
+    # ---------------- Almanac — Seasonal Departure Advisor (Day 96)
+    # The first surface that answers "should I move the trip weeks before
+    # departure?" — every other surface prices *now* or *soon*. Almanac
+    # scores the planned window against a smoothed annual density built
+    # from historical incidents + a hand-curated seasonal calendar, then
+    # sweeps ±30 days to recommend a materially better window if one
+    # exists. Read-only against the app's incident dataset; nothing new
+    # is persisted.
+    with tabs[23]:
+        st.subheader("Almanac — Seasonal Departure Advisor")
+        st.caption(
+            "Weeks before departure, the highest-leverage safety decision is "
+            "**which week** — not which route or which departure minute. "
+            "Almanac scores the planned window against the corridor's own "
+            "annual incident density, folds in seasonal events (monsoon, "
+            "high-season, festivals), and recommends a ±30-day shift only "
+            "when it materially improves SII."
+        )
+
+        with st.expander("Destination & planned window", expanded=True):
+            colA, colB = st.columns([2, 1])
+            with colA:
+                # Default preset options are corridors already known to the
+                # app. The traveller can also pick "Current location" to
+                # score the geo the rest of the app is centred on.
+                preset_labels = {
+                    "Baga Corridor (default)": (15.5490, 73.7710, 3.0),
+                    "Aguada Cliff": (15.4920, 73.7822, 2.5),
+                    "Panjim Old Quarter": (15.4989, 73.8278, 2.0),
+                    "Current location": (float(my["lat"]), float(my["lon"]), 3.0),
+                }
+                preset = st.selectbox(
+                    "Destination preset",
+                    list(preset_labels.keys()),
+                    index=0,
+                    key="alm_preset",
+                )
+                base_lat, base_lon, base_r = preset_labels[preset]
+                colL, colO, colR = st.columns(3)
+                with colL:
+                    dest_lat = st.number_input(
+                        "Latitude", value=float(base_lat),
+                        format="%.4f", step=0.001, key="alm_lat",
+                    )
+                with colO:
+                    dest_lon = st.number_input(
+                        "Longitude", value=float(base_lon),
+                        format="%.4f", step=0.001, key="alm_lon",
+                    )
+                with colR:
+                    dest_radius = st.number_input(
+                        "Radius (km)", value=float(base_r),
+                        min_value=0.5, max_value=15.0, step=0.5,
+                        key="alm_radius",
+                    )
+                dest_label = st.text_input(
+                    "Destination label", value=preset.split(" (")[0],
+                    key="alm_label",
+                )
+            with colB:
+                planned_start = st.date_input(
+                    "Planned start",
+                    value=date(2026, 4, 25),
+                    key="alm_start",
+                )
+                planned_days = st.number_input(
+                    "Trip length (days)",
+                    min_value=1, max_value=21, value=4, step=1,
+                    key="alm_days",
+                )
+                include_pending = st.checkbox(
+                    "Include pending (unverified) incidents",
+                    value=True, key="alm_include_pending",
+                    help=(
+                        "Pending incidents are down-weighted (×0.6) but still "
+                        "influence the density. Uncheck to score only verified "
+                        "reports."
+                    ),
+                )
+                compose_now = st.button(
+                    "Compose Almanac", type="primary",
+                    use_container_width=True, key="alm_compose",
+                )
+
+        if compose_now or st.session_state.get("alm_last_report") is not None:
+            if compose_now:
+                dest = alm.Location(
+                    label=str(dest_label) or "Destination",
+                    lat=float(dest_lat), lon=float(dest_lon),
+                    radius_km=float(dest_radius),
+                )
+                report = alm.compose_almanac_report(
+                    destination=dest,
+                    planned_start=planned_start,
+                    days=int(planned_days),
+                    incidents=inc_df.to_dict("records") if not inc_df.empty else [],
+                    include_pending=bool(include_pending),
+                )
+                st.session_state["alm_last_report"] = report
+            report = st.session_state["alm_last_report"]
+
+            render_almanac(report)
+
+            # --- Export
+            st.markdown("---")
+            ex_c1, ex_c2, ex_c3 = st.columns([1, 1, 1])
+            with ex_c1:
+                st.download_button(
+                    "Download JSON (waysafe.almanac.v1)",
+                    data=alm.to_json(report),
+                    file_name="waysafe_almanac.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+            with ex_c2:
+                st.download_button(
+                    "Download Markdown seasonal brief",
+                    data=alm.to_markdown(report),
+                    file_name="waysafe_almanac.md",
+                    mime="text/markdown",
+                    use_container_width=True,
+                )
+            with ex_c3:
+                if st.button("Clear Almanac", use_container_width=True, key="alm_clear"):
+                    st.session_state.pop("alm_last_report", None)
+                    st.rerun()
+
+            t_alm_md, t_alm_json = st.tabs(["Markdown preview", "JSON preview"])
+            with t_alm_md:
+                st.markdown(alm.to_markdown(report))
+            with t_alm_json:
+                st.code(alm.to_json(report, indent=2), language="json")
+        else:
+            render_almanac_empty()
 
 elif role == "Authority Dashboard":
     st.title("Authority Dashboard")
