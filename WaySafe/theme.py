@@ -7173,3 +7173,590 @@ def render_odyssey(trip) -> None:
                 """,
                 unsafe_allow_html=True,
             )
+
+
+
+# ============================================================================
+# Almanac — Seasonal Departure Advisor (Day 96)
+# ----------------------------------------------------------------------------
+# Almanac's UI has to compress five very different pieces of information into
+# a single-page brief a trip-planner can scan in under 20 seconds:
+#   1. Verdict + SII ring + band + confidence — the "should I move the trip"
+#      headline the tour lead reads first.
+#   2. Active seasonal events — chips whose colour tells you *why* SII is high.
+#   3. Category shifts — bar list showing which specific incident kinds are
+#      the ones surging in this window.
+#   4. Shift options — sortable list of ±30-day alternatives with ΔSII.
+#   5. A day-of-year strip — 366 mini cells so the reader can visually verify
+#      that the planned window really is in the peak.
+# Everything else is deferred to `to_markdown` for export.
+
+_ALM_BAND_HUE: dict[str, tuple[str, str, str]] = {
+    "quiet":    ("#22C55E", "rgba(34,197,94,.12)",  "rgba(34,197,94,.32)"),
+    "typical":  ("#5EEAD4", "rgba(94,234,212,.10)", "rgba(94,234,212,.32)"),
+    "elevated": ("#F59E0B", "rgba(245,158,11,.14)", "rgba(245,158,11,.36)"),
+    "peak":     ("#F43F5E", "rgba(244,63,94,.16)",  "rgba(244,63,94,.42)"),
+}
+
+_ALM_VERDICT_HUE: dict[str, str] = {
+    "KEEP":         "#5EEAD4",
+    "SLIGHT_SHIFT": "#F59E0B",
+    "STRONG_SHIFT": "#F43F5E",
+}
+
+_ALM_EVENT_KIND_HUE: dict[str, str] = {
+    "risk": "#F87171",
+    "load": "#C8B8FF",
+}
+
+
+def _alm_hue(band: str) -> tuple[str, str, str]:
+    return _ALM_BAND_HUE.get(band, _ALM_BAND_HUE["typical"])
+
+
+def _alm_verdict_glyph(verdict: str) -> str:
+    return {
+        "KEEP":         "✓",
+        "SLIGHT_SHIFT": "⇢",
+        "STRONG_SHIFT": "⤳",
+    }.get(verdict, "•")
+
+
+def _alm_lift_hue(lift_pct: float) -> str:
+    if lift_pct >= 100:
+        return "#F43F5E"
+    if lift_pct >= 25:
+        return "#F59E0B"
+    if lift_pct <= -25:
+        return "#22C55E"
+    return "#94A3B8"
+
+
+def _alm_confidence_hue(confidence: str) -> str:
+    return {"HIGH": "#22C55E", "MEDIUM": "#F59E0B", "LOW": "#94A3B8"}.get(
+        confidence, "#94A3B8"
+    )
+
+
+def _alm_doy_strip_html(curve, planned_start_doy: int, planned_end_doy: int) -> str:
+    """366 mini cells coloured by relative density, with the planned window
+    outlined so the reader can locate it at a glance.
+
+    Colour ramp: transparent for the annual mean, warmer for above, cooler
+    for below. We normalise on the max so any distribution renders sensibly
+    without a hard-coded scale.
+    """
+    if not curve:
+        return ""
+    peak = max(curve) or 1.0
+    mean = sum(curve) / len(curve)
+    cells: list[str] = []
+    for i, v in enumerate(curve, start=1):
+        # Signed deviation from mean, normalised on peak.
+        rel = (v - mean) / peak if peak > 0 else 0
+        if rel >= 0.25:
+            hue = "rgba(244,63,94,.85)"
+        elif rel >= 0.08:
+            hue = "rgba(245,158,11,.72)"
+        elif rel >= 0.0:
+            hue = "rgba(94,234,212,.32)"
+        elif rel >= -0.15:
+            hue = "rgba(148,163,184,.18)"
+        else:
+            hue = "rgba(34,197,94,.22)"
+        in_window = False
+        if planned_start_doy <= planned_end_doy:
+            in_window = planned_start_doy <= i <= planned_end_doy
+        else:
+            in_window = i >= planned_start_doy or i <= planned_end_doy
+        border = "2px solid #E0E7FF" if in_window else "1px solid rgba(148,163,184,.10)"
+        cells.append(
+            f'<div class="ws-alm-cell" style="background:{hue};border:{border};" '
+            f'title="DOY {i} · density {v:.3f}"></div>'
+        )
+    axis = (
+        '<div class="ws-alm-axis">'
+        '<span>Jan</span><span>Mar</span><span>May</span>'
+        '<span>Jul</span><span>Sep</span><span>Nov</span>'
+        '</div>'
+    )
+    return (
+        '<div class="ws-alm-strip-wrap">'
+        f'<div class="ws-alm-strip">{"".join(cells)}</div>'
+        f'{axis}'
+        '</div>'
+    )
+
+
+def _alm_inject_css() -> None:
+    """One-shot CSS for the Almanac surface (idempotent per rerun)."""
+    if st.session_state.get("_alm_css_injected"):
+        return
+    st.markdown(
+        """
+        <style>
+        .ws-alm-hdr {
+          border: 1px solid rgba(148,163,184,.18);
+          border-radius: 18px;
+          padding: 18px 20px;
+          margin-bottom: 12px;
+          background: linear-gradient(180deg, rgba(15,23,42,.55) 0%, rgba(15,23,42,.20) 100%);
+        }
+        .ws-alm-hdr-row {
+          display: grid;
+          grid-template-columns: 130px 1fr;
+          gap: 20px;
+          align-items: center;
+        }
+        .ws-alm-ring {
+          --sii: 0;
+          --accent: #5EEAD4;
+          width: 120px;
+          height: 120px;
+          border-radius: 50%;
+          background:
+            radial-gradient(circle at center, rgba(15,23,42,.90) 0 55%, transparent 56%),
+            conic-gradient(var(--accent) calc(var(--sii) * 1%), rgba(148,163,184,.18) 0);
+          display: grid;
+          place-items: center;
+          box-shadow: 0 6px 24px rgba(0,0,0,.30);
+        }
+        .ws-alm-ring-inner {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 2px;
+        }
+        .ws-alm-ring-num {
+          font-size: 30px;
+          font-weight: 800;
+          color: #E2E8F0;
+          letter-spacing: .5px;
+          line-height: 1;
+        }
+        .ws-alm-ring-lbl {
+          font-size: 11px;
+          text-transform: uppercase;
+          color: #94A3B8;
+          letter-spacing: 1.2px;
+        }
+        .ws-alm-hdr-body { color: #CBD5E1; }
+        .ws-alm-hdr-tags {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+          margin: 6px 0 10px 0;
+        }
+        .ws-alm-tag {
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          padding: 3px 10px;
+          border-radius: 999px;
+          letter-spacing: .8px;
+          border: 1px solid transparent;
+        }
+        .ws-alm-headline {
+          font-size: 15px;
+          font-weight: 600;
+          color: #E2E8F0;
+          line-height: 1.4;
+        }
+        .ws-alm-meta {
+          font-size: 12px;
+          color: #94A3B8;
+          margin-top: 6px;
+        }
+        .ws-alm-panel {
+          border: 1px solid rgba(148,163,184,.15);
+          border-radius: 14px;
+          padding: 12px 14px;
+          margin-bottom: 10px;
+          background: rgba(15,23,42,.30);
+        }
+        .ws-alm-panel-title {
+          font-size: 11.5px;
+          text-transform: uppercase;
+          letter-spacing: 1.4px;
+          color: #94A3B8;
+          margin-bottom: 8px;
+        }
+        .ws-alm-event {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 6px 0;
+          border-bottom: 1px dashed rgba(148,163,184,.12);
+        }
+        .ws-alm-event:last-child { border-bottom: none; }
+        .ws-alm-event-dot {
+          width: 8px; height: 8px; border-radius: 50%;
+          flex: 0 0 auto;
+        }
+        .ws-alm-event-label {
+          flex: 1 1 auto;
+          font-size: 13px;
+          color: #E2E8F0;
+          font-weight: 600;
+        }
+        .ws-alm-event-cov {
+          font-size: 12px;
+          color: #94A3B8;
+          font-variant-numeric: tabular-nums;
+        }
+        .ws-alm-event-note {
+          font-size: 12px;
+          color: #94A3B8;
+          margin-left: 18px;
+        }
+        .ws-alm-event-amps {
+          margin-left: 18px;
+          display: flex;
+          gap: 6px;
+          flex-wrap: wrap;
+          margin-top: 4px;
+        }
+        .ws-alm-event-amps span {
+          font-size: 10.5px;
+          font-weight: 700;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(200,184,255,.12);
+          color: #C8B8FF;
+          letter-spacing: .5px;
+        }
+        .ws-alm-cat-row {
+          display: grid;
+          grid-template-columns: 130px 1fr 60px 50px;
+          gap: 10px;
+          align-items: center;
+          padding: 6px 0;
+        }
+        .ws-alm-cat-name {
+          font-size: 13px;
+          color: #E2E8F0;
+          text-transform: capitalize;
+          font-weight: 600;
+        }
+        .ws-alm-cat-bar {
+          height: 8px;
+          background: rgba(148,163,184,.10);
+          border-radius: 999px;
+          position: relative;
+          overflow: hidden;
+        }
+        .ws-alm-cat-fill {
+          position: absolute;
+          top: 0; bottom: 0;
+          background: var(--fill, #5EEAD4);
+          border-radius: 999px;
+        }
+        .ws-alm-cat-lift {
+          font-size: 12px;
+          font-variant-numeric: tabular-nums;
+          text-align: right;
+          font-weight: 700;
+        }
+        .ws-alm-cat-share {
+          font-size: 11px;
+          color: #94A3B8;
+          text-align: right;
+          font-variant-numeric: tabular-nums;
+        }
+        .ws-alm-shift-row {
+          display: grid;
+          grid-template-columns: 110px 60px 60px 90px 1fr;
+          gap: 10px;
+          align-items: center;
+          padding: 8px 0;
+          border-bottom: 1px dashed rgba(148,163,184,.12);
+        }
+        .ws-alm-shift-row:last-child { border-bottom: none; }
+        .ws-alm-shift-date {
+          font-size: 13px;
+          font-weight: 700;
+          color: #E2E8F0;
+          font-variant-numeric: tabular-nums;
+        }
+        .ws-alm-shift-sii, .ws-alm-shift-delta {
+          font-size: 13px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          text-align: right;
+        }
+        .ws-alm-shift-band {
+          font-size: 10.5px;
+          text-transform: uppercase;
+          font-weight: 700;
+          letter-spacing: 1px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          text-align: center;
+        }
+        .ws-alm-shift-reason {
+          font-size: 12px;
+          color: #94A3B8;
+        }
+        .ws-alm-wknd {
+          display: inline-block;
+          margin-left: 6px;
+          font-size: 10px;
+          padding: 1px 6px;
+          border-radius: 6px;
+          background: rgba(94,234,212,.10);
+          color: #5EEAD4;
+          text-transform: uppercase;
+          letter-spacing: .8px;
+        }
+        .ws-alm-strip-wrap { margin-top: 4px; }
+        .ws-alm-strip {
+          display: grid;
+          grid-template-columns: repeat(122, 1fr);
+          grid-auto-rows: 8px;
+          gap: 1px;
+        }
+        .ws-alm-cell {
+          width: 100%;
+          height: 8px;
+          border-radius: 2px;
+        }
+        .ws-alm-axis {
+          display: flex;
+          justify-content: space-between;
+          font-size: 10px;
+          color: #64748B;
+          margin-top: 6px;
+          letter-spacing: 1px;
+          text-transform: uppercase;
+        }
+        .ws-alm-empty {
+          border: 1px dashed rgba(148,163,184,.30);
+          border-radius: 14px;
+          padding: 24px;
+          text-align: center;
+          color: #94A3B8;
+          background: rgba(15,23,42,.20);
+        }
+        .ws-alm-empty h4 {
+          color: #E2E8F0;
+          margin: 0 0 6px 0;
+          font-weight: 700;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.session_state["_alm_css_injected"] = True
+
+
+def render_almanac_empty(hint: str = "Pick a destination and a planned window above, then press **Compose Almanac**.") -> None:
+    _alm_inject_css()
+    st.markdown(
+        f"""
+        <div class="ws-alm-empty">
+          <h4>Almanac hasn't run for this destination yet</h4>
+          <div>{hint}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_almanac(report) -> None:
+    """Full Almanac brief. `report` is an `almanac.AlmanacReport`."""
+    _alm_inject_css()
+    accent, bg_soft, bg_hard = _alm_hue(report.planned_band)
+    verdict_hue = _ALM_VERDICT_HUE.get(report.verdict, "#5EEAD4")
+    conf_hue = _alm_confidence_hue(report.confidence)
+
+    # --- Header: SII ring + verdict + tags + headline
+    tags_html = (
+        f'<span class="ws-alm-tag" style="color:{accent};background:{bg_soft};border-color:{bg_hard};">'
+        f'BAND · {_esc(report.planned_band.upper())}</span>'
+        f'<span class="ws-alm-tag" style="color:{verdict_hue};background:rgba(148,163,184,.10);border-color:rgba(148,163,184,.20);">'
+        f'{_alm_verdict_glyph(report.verdict)} {_esc(report.verdict.replace("_"," "))}</span>'
+        f'<span class="ws-alm-tag" style="color:{conf_hue};background:rgba(148,163,184,.08);border-color:rgba(148,163,184,.20);">'
+        f'CONFIDENCE · {_esc(report.confidence)}</span>'
+    )
+    st.markdown(
+        f"""
+        <div class="ws-alm-hdr">
+          <div class="ws-alm-hdr-row">
+            <div class="ws-alm-ring" style="--sii:{report.planned_sii}; --accent:{accent};">
+              <div class="ws-alm-ring-inner">
+                <div class="ws-alm-ring-num">{report.planned_sii:.0f}</div>
+                <div class="ws-alm-ring-lbl">SII</div>
+              </div>
+            </div>
+            <div class="ws-alm-hdr-body">
+              <div class="ws-alm-hdr-tags">{tags_html}</div>
+              <div class="ws-alm-headline">{_esc(report.headline)}</div>
+              <div class="ws-alm-meta">
+                Window: <b>{_esc(report.planned_start)} → {_esc(report.planned_end)}</b>
+                · {report.days} day{'s' if report.days != 1 else ''}
+                · destination: <b>{_esc(report.destination.label)}</b>
+                · radius: {report.destination.radius_km:.1f} km
+                · effective samples in kernel: <b>{report.effective_sample_size:.1f}</b>
+              </div>
+            </div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # --- Day-of-year strip
+    start_doy = int(datetime.strptime(report.planned_start, "%Y-%m-%d").timetuple().tm_yday)
+    end_doy = int(datetime.strptime(report.planned_end, "%Y-%m-%d").timetuple().tm_yday)
+    strip_html = _alm_doy_strip_html(list(report.doy_curve), start_doy, end_doy)
+    if strip_html:
+        st.markdown(
+            f"""
+            <div class="ws-alm-panel">
+              <div class="ws-alm-panel-title">Annual density · planned window outlined</div>
+              {strip_html}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    left, right = st.columns([1, 1])
+
+    # --- Active seasonal events
+    with left:
+        events_html = ""
+        if report.active_events:
+            rows = []
+            for e in report.active_events:
+                dot = _ALM_EVENT_KIND_HUE.get(e.kind, "#94A3B8")
+                amps = (
+                    '<div class="ws-alm-event-amps">'
+                    + "".join(f"<span>{_esc(k)} ×{v:.2f}</span>" for k, v in e.top_amplified)
+                    + "</div>"
+                    if e.top_amplified else ""
+                )
+                rows.append(
+                    f"""
+                    <div class="ws-alm-event">
+                      <div class="ws-alm-event-dot" style="background:{dot};"></div>
+                      <div class="ws-alm-event-label">{_esc(e.label)}</div>
+                      <div class="ws-alm-event-cov">{e.coverage_pct:.0f}%</div>
+                    </div>
+                    <div class="ws-alm-event-note">{_esc(e.note)}</div>
+                    {amps}
+                    """
+                )
+            events_html = "".join(rows)
+        else:
+            events_html = (
+                '<div style="color:#94A3B8;font-size:12.5px;">'
+                'No seasonal events touch this window — the density comes purely from historical incidents.</div>'
+            )
+        st.markdown(
+            f"""
+            <div class="ws-alm-panel">
+              <div class="ws-alm-panel-title">Active seasonal events</div>
+              {events_html}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # --- Category shifts
+    with right:
+        if report.category_shifts:
+            max_lift_abs = max((abs(c.lift_pct) for c in report.category_shifts), default=1.0)
+            max_lift_abs = max(max_lift_abs, 25.0)
+            rows = []
+            for c in report.category_shifts:
+                pct_fill = min(1.0, abs(c.lift_pct) / max_lift_abs)
+                hue = _alm_lift_hue(c.lift_pct)
+                rows.append(
+                    f"""
+                    <div class="ws-alm-cat-row">
+                      <div class="ws-alm-cat-name">{_esc(c.category)}</div>
+                      <div class="ws-alm-cat-bar">
+                        <div class="ws-alm-cat-fill" style="--fill:{hue}; width:{pct_fill*100:.0f}%;"></div>
+                      </div>
+                      <div class="ws-alm-cat-lift" style="color:{hue};">{c.lift_pct:+.0f}%</div>
+                      <div class="ws-alm-cat-share">{c.share_pct:.0f}%</div>
+                    </div>
+                    """
+                )
+            body = "".join(rows)
+        else:
+            body = (
+                '<div style="color:#94A3B8;font-size:12.5px;">'
+                'No incidents inside the search radius — no category shift to report.</div>'
+            )
+        st.markdown(
+            f"""
+            <div class="ws-alm-panel">
+              <div class="ws-alm-panel-title">Category shift vs annual baseline</div>
+              {body}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # --- Shift options
+    if report.shift_options:
+        rows = []
+        for o in report.shift_options:
+            _acc, _bg_soft, _bg_hard = _alm_hue(o.band)
+            wknd = '<span class="ws-alm-wknd">weekend</span>' if o.preserves_weekend else ""
+            delta_hue = "#22C55E" if o.delta_sii > 0 else "#94A3B8"
+            rows.append(
+                f"""
+                <div class="ws-alm-shift-row">
+                  <div class="ws-alm-shift-date">{_esc(o.start_date)}{wknd}</div>
+                  <div class="ws-alm-shift-sii">{o.sii:.0f}</div>
+                  <div class="ws-alm-shift-delta" style="color:{delta_hue};">{o.delta_sii:+.1f}</div>
+                  <div class="ws-alm-shift-band" style="color:{_acc};background:{_bg_soft};border:1px solid {_bg_hard};">
+                    {_esc(o.band)}
+                  </div>
+                  <div class="ws-alm-shift-reason">{_esc(o.top_reason)}<br/><i>{_esc(o.trade_off)}</i></div>
+                </div>
+                """
+            )
+        st.markdown(
+            f"""
+            <div class="ws-alm-panel">
+              <div class="ws-alm-panel-title">Alternative windows (±30 days)</div>
+              <div class="ws-alm-shift-row" style="border-bottom:1px solid rgba(148,163,184,.20); font-size:10.5px; color:#94A3B8; text-transform:uppercase; letter-spacing:1px; padding-bottom:4px;">
+                <div>Start</div><div style="text-align:right;">SII</div><div style="text-align:right;">ΔSII</div><div style="text-align:center;">Band</div><div>Reason · trade-off</div>
+              </div>
+              {"".join(rows)}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <div class="ws-alm-panel">
+              <div class="ws-alm-panel-title">Alternative windows (±30 days)</div>
+              <div style="color:#94A3B8;font-size:12.5px;">
+                No shift in the ±30-day search band materially improves on the planned window.
+                The seasonal density curve is flat around this date, or the planned window is already near the annual minimum.
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # --- Summary lines
+    if report.summary_lines:
+        bullets = "".join(
+            f'<li style="margin-bottom:4px;color:#CBD5E1;font-size:13px;">{s}</li>'
+            for s in report.summary_lines
+        )
+        st.markdown(
+            f"""
+            <div class="ws-alm-panel">
+              <div class="ws-alm-panel-title">At-a-glance</div>
+              <ul style="margin:0;padding-left:20px;">{bullets}</ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )

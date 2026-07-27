@@ -5,9 +5,13 @@ It scores any location 0–100, plans risk-aware routes (with a temporal-forecas
 mode), composes multi-day trips through the **Odyssey** composer, reflows the
 remaining days of a live trip through the **Nomad** engine the moment signals
 shift, socialises every reflow across a **`Convoy`** of members with their own
-risk-tolerance / curfew / mobility / medical stacks, and — new in Round-20 —
-**closes the equity loop across the *arc* of the trip through the `Ledger`
-engine**.  Convoy protects against a single crushing move; Ledger tracks the
+risk-tolerance / curfew / mobility / medical stacks, closes the equity loop
+across the arc of the trip through the **`Ledger`** engine, and — new in
+Round-21 — answers the *weeks-before-departure* question every other surface
+had left implicit through the **`Almanac`** engine: **which week** to actually
+go, scored against the corridor's own historical density and the seasonal
+calendar that shapes it, with a ±30-day shift recommendation whenever one
+materially improves on the plan.  Convoy protects against a single crushing move; Ledger tracks the
 cumulative compromise-debt so the same member doesn't quietly absorb every
 negative-uplift day of a 7-day trip.  A vulnerability-amplified,
 recency-decayed running tally per member, a Gini coefficient of the
@@ -24,7 +28,36 @@ no LLM dependency). Runs on a laptop, ships in a single `streamlit run`.
 
 ## ✨ Headline features
 
-- **🆕 Ledger — Cumulative Equity Rebalance** *(Day 91)* — Convoy
+- **🆕 Almanac — Seasonal Departure Advisor** *(Day 96)* — the first
+  WaySafe surface that answers the question a trip-planner asks *weeks*
+  before departure: **which week** to go, not which route or which
+  departure minute.  Almanac takes the destination, the planned start
+  date, the trip length, and the same `incidents.csv` the rest of the
+  app uses, and emits a `Seasonal Intensity Index (SII)` in 0..100
+  calibrated so `50` is the annual average, `~65` is a doubled week
+  (elevated band), `~80` is 4× (peak band).  Same physics used
+  everywhere else — severity-weighted, distance-kernelled incidents —
+  smoothed into a periodic day-of-year density curve with a σ=4-day
+  Gaussian kernel, amplified by 6 hand-curated seasonal events
+  (pre-monsoon landslide window, peak monsoon, monsoon tail, tourist
+  high season, spring school-holiday surge, post-monsoon quiet window),
+  and then swept ±30 days at 1-day steps to rank alternative windows
+  by SII improvement.  Verdict reducer collapses everything into a
+  three-way tour-lead headline: `KEEP` (< 8 SII gain), `SLIGHT_SHIFT`
+  (8..18), `STRONG_SHIFT` (≥ 18 SII, crosses two bands).  Shift
+  recommendations carry an honest `trade-off` clause so the reader
+  sees what they lose ("pulls departure −8 days; lands in spring
+  school-holiday surge") alongside what they gain.  Confidence
+  (`LOW / MEDIUM / HIGH`) is grounded in the effective sample size
+  inside the window kernel — a window with 0 supporting incidents
+  ships `LOW` even when the events overlay flags it.  Lives at
+  `tabs[23]`, immediately after Ledger.  Deterministic to the byte
+  (`almanac_id = "alm-" + hex(hash(dest + window + generated_date))`),
+  full JSON / Markdown export under `waysafe.almanac.v1`.  See the
+  [Almanac section below](#-almanac--seasonal-departure-advisor-day-96)
+  for the full physics walk-through.
+
+- **Ledger — Cumulative Equity Rebalance** *(Day 91)* — Convoy
   (Day 86) picks the fairest strategy for **one** decision; the
   admissible strategy that maximises `0.60·mean_uplift +
   0.40·worst_uplift` with no vulnerable-member veto.  That is right
@@ -1822,6 +1855,178 @@ cluster_penalty = min(20, Σ_overlap status_weight · severity_mean/5)
 
 ---
 
+## 🗓 Almanac — Seasonal Departure Advisor (Day 96)
+
+Every prior WaySafe surface prices *now* or *soon*:
+
+- `safety.compute_safety` scores the corridor at this instant.
+- `forecast.HazardForecaster` predicts the next 24 hours at 1-hour
+  resolution.
+- `tempo` sweeps a within-day departure grid.
+- `odyssey / nomad / convoy / ledger` reason over trip windows the
+  traveller has **already committed to**.
+
+None of them answer the actual first question a trip-planner asks
+weeks before departure:
+
+> "I'm booking Goa for 4 nights around **May 24**. Is this a quiet
+> week for this corridor, or am I walking into a seasonal peak, and
+> would shifting by ±14 days materially help?"
+
+That's a **seasonal** question, not a nowcast — the leverage is
+enormous because a two-week shift can dodge the pre-monsoon landslide
+window on the cliff roads, or land you the week *after* the tourist
+surge instead of during it.  Almanac closes that gap.
+
+### Physics
+
+Almanac lives in `almanac.py` (~730 LOC, pure stdlib, zero new deps,
+deterministic).
+
+1. **Day-of-year density function** — every historical incident at
+   day-of-year `d_i` contributes a Gaussian bump of width σ ≈ 4 days
+   centred on `d_i`, with *wrap-around* distance so the curve is
+   periodic.  This turns a sparse single-year sample into a smooth
+   annual density curve without inventing any data.  Each incident's
+   weight is
+
+   ```
+   w = distance_kernel × severity_factor × verified_bump
+   distance_kernel = 1 / (1 + (km / 1.5)²), zeroed past 6 km
+   severity_factor = 0.5 + 0.5 · (safety.CATEGORY_SEVERITY[cat] / 5)
+   verified_bump   = 1.0 for verified · 0.6 for pending
+   ```
+
+2. **Seasonal event overlay** — six hand-curated Goa events declared
+   as data:
+
+   | DOY window | Event | Kind | Amplifies |
+   |---|---|---|---|
+   | 125–160 | Pre-monsoon landslide window | risk | landslide ×1.9, flooding ×1.2, accident ×1.15 |
+   | 161–258 | Peak monsoon (flooding) | risk | flooding ×2.1, landslide ×1.5, roadblock ×1.3, accident ×1.2 |
+   | 259–288 | Monsoon tail | risk | flooding ×1.4, landslide ×1.15 |
+   | 289–320 | Post-monsoon quiet window | load | roadblock ×0.85, accident ×0.9 |
+   | 335 → 15 | Tourist high season (wraps year-end) | load | roadblock ×1.6, accident ×1.35 |
+   | 90–120 | Spring school-holiday surge | load | roadblock ×1.3, accident ×1.2 |
+
+   Events compose *multiplicatively* per DOY into the *effective*
+   combined density curve — the same DOY inside both peak monsoon
+   and a hypothetical festival window would get both amplifiers.
+
+3. **Seasonal Intensity Index (SII)** — the headline number:
+
+   ```
+   SII = 50 + 22 · ln(window_density / annual_mean_density)
+   clamp SII into [0, 100]
+   ```
+
+   Calibrated so that `ratio = 1` (window matches annual mean) →
+   SII 50; `ratio = 2` → SII ~65; `ratio = 4` → SII ~80; `ratio = 0.5`
+   → SII ~35.  Four-way band ladder: `quiet <35 · typical <60 ·
+   elevated <78 · peak ≥78`.
+
+4. **Category shift table** — per-category deviation of the planned
+   window vs annual baseline:
+
+   ```
+   lift_pct = (window_mean − annual_mean) / annual_mean × 100
+   ```
+
+   Verdicts: `surge` (≥100%), `elevated` (≥25%), `flat`, `muted`
+   (≤−25%).  Each row also surfaces `share_pct` of the category
+   inside the window so a +500% lift on a 0.5%-share category isn't
+   mistaken for the headline.
+
+5. **±30-day shift search** — sweep the full ±30-day range at 1-day
+   steps, rank each alternate window by SII improvement, apply a
+   small `+1.5 SII` weekend-preservation bonus that only breaks ties
+   (a shift that materially lowers SII always wins even when it
+   fragments the weekend).  Each option carries a one-line
+   `top_reason` ("Skips the pre-monsoon landslide window entirely",
+   "Lands inside the post-monsoon quiet window") and an honest
+   `trade_off` clause ("pulls departure −8 days; lands in spring
+   school-holiday surge") so the reader sees both sides.
+
+6. **Verdict reducer** — planned SII + top shift collapses into a
+   three-way tour-lead headline:
+
+   | Verdict | Fires when | Meaning |
+   |---|---|---|
+   | `KEEP` | best shift < 8 SII gain | Calendar is not against you here. |
+   | `SLIGHT_SHIFT` | 8..18 SII gain | Consider shifting; one band step of upside. |
+   | `STRONG_SHIFT` | ≥ 18 SII gain | Materially better window exists; crosses ≥2 bands. |
+
+7. **Confidence** — grounded in the *effective sample size* inside
+   the window kernel:
+
+   ```
+   ESS = Σ_i Σ_{d ∈ window} exp(−(wraparound_delta(doy_i, d))² / 2σ²)
+   HIGH ESS ≥ 6 · MEDIUM ≥ 2.5 · LOW otherwise
+   ```
+
+   A window with 0 supporting incidents ships `LOW` even when the
+   events overlay flags it — the overlay tells you *what would
+   happen* in a typical year, ESS tells you *how much this dataset
+   actually supports that*.
+
+8. **Determinism** — `almanac_id = "alm-" + hex(hash(destination +
+   planned_start + days + generated_date))`.  Same inputs → byte-
+   identical `AlmanacReport`, same shift ranking, same summary lines.
+   Round-trips through `to_dict / to_json / to_markdown` under the
+   `waysafe.almanac.v1` envelope.
+
+### UI
+
+New **Almanac** tab (position 24, right after Ledger) in the Tourist
+App view.  Destination picker (4 presets: Baga Corridor, Aguada
+Cliff, Panjim Old Quarter, Current location; lat / lon / radius
+editable), planned window (start date + duration), include-pending
+toggle, one **Compose Almanac** button.
+
+The composed report renders as:
+
+- **Header** — 120-px conic SII ring (accent tinted by band), band
+  chip, verdict chip with arrow glyph, confidence chip, headline
+  sentence, destination + window meta line.
+- **Annual density strip** — 366 mini cells laid out in a 122-column
+  grid coloured by relative deviation from the mean (rose for peaks,
+  amber for elevated, teal for near-mean, green for troughs), with a
+  2-px outline stamped on the planned window's DOYs so you can find
+  it at a glance.
+- **Active seasonal events** panel — per-event dot (rose for `risk`,
+  purple for `load`), label, coverage %, one-line note, and up to 3
+  amplifier chips (`landslide ×1.9`, `flooding ×2.1`, …).
+- **Category shift** panel — one row per category with a horizontal
+  fill bar (width normalised to the max lift), lift-pct colour-tinted
+  by verdict, share-% right-aligned.
+- **Shift options** panel — one row per alternative window with date
+  + optional `weekend` chip, SII, ΔSII (green if positive), band
+  pill, two-line reason + trade-off.
+- **At-a-glance** — bulleted list of the 3-4 auto-composed headline
+  lines.
+
+Export row: JSON (`waysafe.almanac.v1`), Markdown seasonal brief,
+Clear-Almanac.
+
+### Sample verdict
+
+Running Almanac against the checked-in `data/incidents.csv` for a
+4-day window starting `2026-04-25` at Baga Corridor (radius 3 km)
+lands at:
+
+```
+SII = 100 · band = peak · confidence = HIGH · verdict = STRONG_SHIFT
+Category shift: accident +1230% (surge, 69% share) · roadblock +2563% (surge, 30%)
+Active event: Spring school-holiday surge (100% coverage)
+Best shift: 2026-04-04 (ΔSII +99 → quiet, weekend-preserving)
+Reason: Skips the pre-monsoon landslide window entirely.
+```
+
+A degraded run (0 incidents in radius) returns a neutral 50 SII with
+`LOW` confidence and no shifts — no crash, no divide-by-zero.
+
+---
+
 ## 📍 Roadmap
 
 - [x] Real safety intelligence engine + heatmap + dark UI (round 1)
@@ -1832,6 +2037,7 @@ cluster_penalty = min(20, Σ_overlap status_weight · severity_mean/5)
 - [x] **Sentinel — live cluster intel + emerging-hotspot alerts** (DBSCAN + velocity grading + Risk Pulse, Day 26)
 - [x] **Travel Advisory — single-page pre-trip brief** (fusion engine + PDF / JSON / markdown, Day 31)
 - [x] **Compass — multi-destination safety showdown** (depart-time ranking + heat-mapped matrix, Day 36)
+- [x] **Almanac — seasonal departure advisor** (day-of-year density + seasonal calendar + ±30-day shift search, Day 96)
 - [ ] Real-time push (web-sockets) instead of file-tail simulation
 - [ ] Mobile-first PWA shell with native geolocation feed
 - [ ] Live traffic / road-closure overlay (HERE or Mapbox)
