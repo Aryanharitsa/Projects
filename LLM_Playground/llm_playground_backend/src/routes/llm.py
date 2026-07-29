@@ -28,6 +28,7 @@ from src import relay as relay_lib
 from src import sentinel as sentinel_lib
 from src import cache as cache_lib
 from src import curtain as curtain_lib
+from src import attest as attest_lib
 
 llm_bp = Blueprint('llm', __name__)
 
@@ -2656,6 +2657,115 @@ def curtain_compile():
 def curtain_seed():
     try:
         return jsonify({'success': True, 'seed': curtain_lib.seed_demo()})
+    except Exception as e:  # pragma: no cover - defensive
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# Attest — Claim-Verification & Grounding Studio (Day 98)
+# ══════════════════════════════════════════════════════════════════════════
+def _attest_normalise_sources(raw: Any) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    if not isinstance(raw, list):
+        return out
+    for i, s in enumerate(raw):
+        if isinstance(s, str):
+            out.append({'id': f'src_{i + 1}', 'name': f'Source {i + 1}', 'text': s})
+        elif isinstance(s, dict):
+            out.append({
+                'id': str(s.get('id') or f'src_{i + 1}'),
+                'name': str(s.get('name') or s.get('id') or f'src_{i + 1}'),
+                'text': str(s.get('text') or ''),
+            })
+    return out
+
+
+@llm_bp.route('/attest/defaults', methods=['GET'])
+def attest_defaults():
+    try:
+        return jsonify({
+            'success': True,
+            'defaults': attest_lib.defaults(),
+        })
+    except Exception as e:  # pragma: no cover - defensive
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/attest/scenarios/<sid>', methods=['GET'])
+def attest_scenario(sid):
+    try:
+        return jsonify({'success': True, 'scenario': attest_lib.load_scenario(sid)})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 404
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/attest/score', methods=['POST'])
+def attest_score():
+    try:
+        data = request.get_json(silent=True) or {}
+        sources = _attest_normalise_sources(data.get('sources') or [])
+        response = str(data.get('response') or '')
+        label = data.get('label')
+        if not response.strip():
+            return jsonify({'success': False, 'error': 'response is required'}), 400
+        report = attest_lib.score_response(sources, response, label=label)
+        return jsonify({'success': True, 'report': report})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/attest/compare', methods=['POST'])
+def attest_compare():
+    try:
+        data = request.get_json(silent=True) or {}
+        sources = _attest_normalise_sources(data.get('sources') or [])
+        responses = data.get('responses') or []
+        if not isinstance(responses, list) or not responses:
+            return jsonify({'success': False,
+                             'error': 'responses must be a non-empty list'}), 400
+        comparison = attest_lib.compare_responses(sources, responses)
+        return jsonify({'success': True, 'comparison': comparison})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/attest/contract', methods=['POST'])
+def attest_contract():
+    try:
+        data = request.get_json(silent=True) or {}
+        preset = data.get('preset')
+        policy = data.get('policy')
+        salt = str(data.get('salt') or attest_lib.DEFAULT_SALT)
+        report = data.get('report')  # optional — enforce contract if supplied
+        compiled = attest_lib.compile_contract(preset=preset, policy=policy,
+                                                 salt=salt, report=report)
+        return jsonify({
+            'success': True,
+            'compiled': compiled,
+            'markdown': attest_lib.contract_markdown(compiled),
+        })
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/attest/seed', methods=['GET', 'POST'])
+def attest_seed():
+    try:
+        return jsonify({'success': True, 'seed': attest_lib.seed_demo()})
     except Exception as e:  # pragma: no cover - defensive
         traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)}), 500
