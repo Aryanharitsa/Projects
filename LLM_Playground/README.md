@@ -24,24 +24,181 @@ a 24×7 catch matrix, and a JSON policy compiler), **Cache** (the
 semantic response cache studio every 2026 production LLM deployment
 reaches for after week two — four eviction policies × eight
 thresholds, three shippable picks, a live threshold curve, and a JSON
-config a middleware can enforce byte‑for‑byte) — and, new this round,
-**Curtain**: the two‑sided data‑egress studio. Fourteen entity
-detectors (email · phone · SSN · Luhn‑valid credit card · mod‑97 IBAN
-· IPv4 · UUID · OpenAI/Anthropic/AWS/generic keys · JWT · URL‑with‑
-token · DOB · MAC · geo coord · person name) fed into five redaction
-strategies (mask · tag · hash · pseudonymize · drop). Live scanner
-highlights every span in your input; a policy composer lets you cycle
-per‑entity strategies with three canonical picks (strict / balanced /
-permissive), each carrying a stable `policy_id` and a live monthly
-`$`‑exposure delta. Output‑side detector re‑scans the model's response
-for entities that were **not** in your input — the leak surface every
-LLM in prod eventually gets caught on.
+config a middleware can enforce byte‑for‑byte), **Curtain**: the two‑
+sided data‑egress studio (14 entity detectors × 5 redaction
+strategies, output‑side leak scan, monthly $‑exposure forecast, and a
+byte‑stable `policy_id` a middleware can pin to) — and, new this
+round, **Attest**: the deterministic grounding &amp; claim‑verification
+studio. Given one or more source passages and a model response,
+Attest splits the response into atomic claims, grounds each against
+the sources with a sliding‑window Jaccard search, verifies every
+entity and every number in the claim against the winning span, flags
+polarity flips and family‑matched number contradictions, assigns one
+of six verdicts (`verified` · `partial` · `hedged` · `unsupported` ·
+`contradicted` · `question`), scores the whole response on a 0–100
+**Fidelity Score** (band: excellent / solid / risky / weak /
+critical), and compiles a shippable **Grounding Contract** with a
+stable `contract_id` that a middleware can enforce byte‑for‑byte on
+every LLM call. Three demo scenarios — Kepler‑452b fact sheet, ISO
+27001 A.5 helpdesk answer, Acme Corp Q3 earnings summary — light up
+on first render with three mock models each, so the
+flagship‑vs‑mid‑tier‑vs‑small‑cheap failure gradient is visible
+before you type a character.
 
 Built with a Flask backend and a React + Tailwind + shadcn/ui frontend.
 
 ---
 
-## 🆕 What's new — Curtain: PII/Secret Redaction & Egress Policy Studio (Day 93)
+## 🆕 What's new — Attest: Claim‑Verification &amp; Grounding Studio (Day 98)
+
+> Every prior LLM_Playground surface answered *quality* (Arena, Rubrics, Judge,
+> Suites), *robustness* (Adversary, Drift, Surgeon), *cost / routing*
+> (Frontier, Relay), *input‑side safety* (Sentinel), *response caching* (Cache),
+> or *two‑sided data egress* (Curtain). None of them answer the *other*
+> week‑two question every RAG or context‑augmented LLM product gets asked
+> when it hits its first user complaint: **of the claims this model just made,
+> which are actually supported by the sources we handed it — and which did
+> it fabricate, hedge, or contradict?**
+
+**Attest** is that surface, end to end. Deterministic, offline, zero
+third‑party deps, zero persistence, zero LLM calls — same
+`(sources, response)` pair yields the same report byte‑for‑byte,
+which is why the studio lights up on first page load without any
+provider credentials and stays byte‑identical across refreshes.
+
+### The physics
+
+Given one or more source passages (each with an `id`, a `name`, and a
+body of text) and one model response, Attest runs a five‑stage
+pipeline in pure Python stdlib:
+
+1. **Claim extraction** — response is split by bullet / numbered
+   markers, then sentence‑split, then semicolon‑split; every
+   fragment ≥ 4 characters becomes an atomic claim. Each claim
+   carries its own feature dict: content n‑grams (2‑grams with a
+   1‑gram fallback), named entities (`[A-Z][a-z]{2,}` runs +
+   `[A-Z]{2,}` acronyms), numeric literals with currency / percent /
+   magnitude awareness (`$1.24 billion`, `22.5%`, `1,400` all
+   normalise cleanly), quoted spans, hedge marker count, definite
+   marker count, negation marker count, polarity, and an
+   interrogative flag.
+2. **Grounding search** — for each claim, a sliding window of size
+   `max(8, min(60, 1.5 × content_token_count))` and stride
+   `window / 4` scans every source; the winning window is the one
+   with the highest Jaccard over 2‑grams. The winner's byte range
+   is returned so the frontend can highlight it inside the source
+   text.
+3. **Payload verification** — every entity and every number in the
+   claim is checked against the winning span (and, as a fallback,
+   the whole source). Number matching is unit‑ and family‑aware,
+   with a trailing‑unit tolerance so `$980 million` and `$980m`
+   match. Missing entities and missing numbers are tracked
+   separately so the frontend can list them per‑claim.
+4. **Contradiction detection** — same window, three signals:
+   *family‑matched* number mismatches (currency vs currency,
+   percent vs percent, magnitude vs magnitude — year and raw
+   integers filtered out to avoid coincidental overlap), *raw*
+   number mismatches when the grounding score is ≥ 0.40, and
+   polarity flips when the source and the claim share ≥ 40 %
+   n‑gram overlap but disagree on affirmation vs negation.
+5. **Verdict assignment** — six deterministic bands, weighted for
+   the composite fidelity score:
+
+   | Verdict         | Weight | When it fires |
+   |---|---:|---|
+   | `verified`     | 0.0 | strong grounding AND all payload matched (or short‑claim rescue when every entity + number is found) |
+   | `partial`      | 0.6 | some grounding OR partial payload match |
+   | `hedged`       | 1.0 | no grounding but the model marked the claim as uncertain |
+   | `unsupported` | 2.5 | no grounding, stated as fact — the hallucination band |
+   | `contradicted` | 3.0 | contradiction signal fired |
+   | `question`    | 0.0 | interrogative, not a factual claim — skipped |
+
+**Fidelity Score** = `100 · (1 − Σᵢ wᵢ · lenᵢ / Σᵢ w_max · lenᵢ)`
+over the factual (non‑question) claims. All‑verified → 100.
+All‑contradicted → 0. Length‑weighted so a long unsupported
+sentence hurts more than a stub. Bands: **excellent** ≥ 92,
+**solid** ≥ 78, **risky** ≥ 60, **weak** ≥ 40, **critical** < 40.
+
+### The Grounding Contract
+
+Three canonical presets, each carrying a byte‑stable `contract_id`
+(sha256 prefix of policy + engine version + salt) that a middleware
+can pin to and refuse to serve a response that falls short. Same
+policy → same id, forever. Values a CI check can watch:
+
+| Preset       | min fidelity | min verified % | max halluc | max contra | max hedge % | require all entities | require all numbers |
+|---|---:|---:|---:|---:|---:|:-:|:-:|
+| `strict`     | 92.0 | 80.0 | 0 | 0 |  5.0 | ✅ | ✅ |
+| `balanced`   | 78.0 | 55.0 | 1 | 0 | 20.0 | ✅ | ❌ |
+| `permissive` | 55.0 | 30.0 | 3 | 0 | 40.0 | ❌ | ❌ |
+
+The compiled contract is emitted as JSON *and* as
+compliance‑friendly markdown, both including the verdict payload
+when enforced against a report. Violations are listed field by field
+with the actual vs expected values, so the frontend can render an
+enforcement matrix (every response × the active preset) and the
+markdown can drop straight into a PR description.
+
+### The demo scenarios
+
+Three deterministic scenarios ship in the box, each with three mock
+model responses answering the same prompt so the fidelity gradient
+is visible before you type a character:
+
+| Scenario | Prompt | The failure the small model makes |
+|---|---|---|
+| **Kepler‑452b fact sheet** | *"What is Kepler‑452b, when was it discovered, and how does it compare to Earth?"* | Wrong constellation (Orion vs Cygnus), wrong distance (600 vs 1400 light‑years), wrong year (2011 vs 2015), invented "confirmed liquid water" |
+| **ISO 27001 A.5 controls** | *"In ISO 27001:2022, what does control A.5.1 cover and who must approve it?"* | Wholesale hallucination — describes physical access, invents a €10,000 fine, references a fictitious 2013 clause |
+| **Acme Corp Q3 earnings** | *"Summarise Acme Corp's Q3 results in three sentences."* | Inverts every material number ($980m vs $1.24b, ‑4 % vs +18 %, cancelled vs announced buyback) — Attest flags the revenue as a currency‑family contradiction |
+
+Out of the box (`balanced` preset), scoring looks like:
+
+| Scenario | flagship | mid‑tier | small‑cheap |
+|---|---:|---:|---:|
+| Kepler‑452b | **97.9** excellent | 68.2 risky | 72.6 risky |
+| ISO 27001 | **93.6** excellent | 77.3 risky | 16.7 critical |
+| Acme Q3 | **100.0** excellent | 89.0 solid | 22.1 critical (1 contradiction) |
+
+### The studio
+
+Four tabs, one deterministic engine behind them:
+
+- **Claim ledger** — every atomic claim in the active response with a
+  verdict chip, a Jaccard score, per‑claim entity + number
+  breakdown, and the specific reason the verdict fired. Click a
+  claim to pivot the Evidence tab to its winning source span.
+- **Evidence** — the source text with the winning byte range
+  highlighted in an emerald `<mark>`, plus the claim quoted above
+  it — so the reader can see *why* Attest called that claim
+  verified vs unsupported.
+- **Contract** — the preset picker (strict / balanced / permissive),
+  the compiled policy grid (seven fields), the byte‑stable
+  `contract_id`, and the enforcement matrix showing every
+  response's PASS / FAIL verdict plus a field‑by‑field list of
+  violations when it fails.
+- **Markdown** — the shippable markdown export of the active
+  contract, ready to paste into a PR description or a compliance
+  ticket.
+
+Sources and responses are fully editable — paste in your own
+context and your own model responses and re‑score in place. Export
+the whole scored payload (sources, comparison, contract, verdicts,
+timestamp) as one JSON download for the audit trail.
+
+### Public API
+
+- `POST /api/attest/score` `{sources, response, label?}` → per‑claim scored report
+- `POST /api/attest/compare` `{sources, responses[]}` → leaderboard + all reports
+- `POST /api/attest/contract` `{preset|policy, report?}` → compiled contract (+ verdict if report supplied) + markdown
+- `GET  /api/attest/defaults` → verdict catalog, contract presets, scenario list
+- `GET  /api/attest/scenarios/<sid>` → one demo scenario (sources + responses)
+- `GET  /api/attest/seed` → the fully‑scored default demo (used by the frontend on first render)
+
+Zero third‑party deps. Zero persistence. Zero LLM calls. Deterministic.
+
+---
+
+## Curtain: PII/Secret Redaction & Egress Policy Studio (Day 93)
 
 > Every prior LLM_Playground surface answered *quality* (Arena, Rubrics, Judge,
 > Suites), *robustness* (Adversary, Drift, Surgeon), *cost/routing* (Frontier,
