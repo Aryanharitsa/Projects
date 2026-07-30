@@ -2,6 +2,13 @@ import type {
   AtlasReport,
   AtomCommit,
   ChronicleReport,
+  KilnClusterSource,
+  KilnCompileInput,
+  KilnManuscript,
+  KilnPresets,
+  MuseCardKind,
+  MuseQuery,
+  MuseReport,
   AtomizeCommitResponse,
   AtomizeMode,
   AtomizeResponse,
@@ -562,6 +569,79 @@ export const api = {
         floor_sim: payload.floor_sim ?? 0.16,
         lens_ids: payload.lens_ids ?? null,
       }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`${res.status} ${res.statusText}: ${text}`);
+    }
+    return res.text();
+  },
+
+  // ---------------------------------------------------------------- kiln
+
+  kilnPresets: () => j<KilnPresets>(`/kiln/presets`),
+
+  kilnSources: () => j<KilnClusterSource[]>(`/kiln/sources`),
+
+  kilnSeed: () => j<KilnManuscript>(`/kiln/seed`),
+
+  kilnCompile: (payload: KilnCompileInput) =>
+    j<KilnManuscript>(`/kiln/compile`, {
+      method: "POST",
+      body: JSON.stringify({
+        source_kind: payload.source_kind,
+        source_id: payload.source_id ?? null,
+        question: payload.question ?? null,
+        stance: payload.stance ?? "expository",
+        length: payload.length ?? "standard",
+        voice: payload.voice ?? "neutral",
+        include_pull_quotes: payload.include_pull_quotes ?? true,
+      }),
+    }),
+
+  kilnExportMd: async (payload: KilnCompileInput): Promise<string> => {
+    const res = await fetch(`${BASE}/kiln/export.md`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({
+        source_kind: payload.source_kind,
+        source_id: payload.source_id ?? null,
+        question: payload.question ?? null,
+        stance: payload.stance ?? "expository",
+        length: payload.length ?? "standard",
+        voice: payload.voice ?? "neutral",
+        include_pull_quotes: payload.include_pull_quotes ?? true,
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`${res.status} ${res.statusText}: ${text}`);
+    }
+    return res.text();
+  },
+
+  // ---------------------------------------------------------------- muse
+
+  museKinds: () => j<MuseCardKind[]>(`/muse/kinds`),
+
+  muse: (q: MuseQuery = {}) => {
+    const params = new URLSearchParams();
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.per_kind !== undefined) params.set("per_kind", String(q.per_kind));
+    if (q.kinds && q.kinds.length) params.set("kinds", q.kinds.join(","));
+    const qs = params.toString();
+    return j<MuseReport>(`/muse${qs ? `?${qs}` : ""}`);
+  },
+
+  museExportMd: async (q: MuseQuery = {}): Promise<string> => {
+    const params = new URLSearchParams();
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.per_kind !== undefined) params.set("per_kind", String(q.per_kind));
+    if (q.kinds && q.kinds.length) params.set("kinds", q.kinds.join(","));
+    const qs = params.toString();
+    const res = await fetch(`${BASE}/muse/export.md${qs ? `?${qs}` : ""}`, {
+      cache: "no-store",
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");

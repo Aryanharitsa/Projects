@@ -32,6 +32,8 @@ from . import atomize as atomize_engine
 from . import chat as chat_engine
 from . import chronicle as chronicle_engine
 from . import compass as compass_engine
+from . import kiln as kiln_engine
+from . import muse as muse_engine
 from . import prism as prism_engine
 from . import pulse as pulse_engine
 from . import recall as recall_engine
@@ -1916,4 +1918,179 @@ def prism_export(req: schemas.PrismComputeIn) -> Response:
         content=md,
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="prism.md"'},
+    )
+
+
+# ---------------------------------------------------------------- kiln
+
+
+@app.get("/kiln/presets", response_model=schemas.KilnPresetsOut)
+def kiln_presets() -> dict:
+    """Static catalog of Kiln's presets — length (brief/standard/deep),
+    stance (expository/argumentative/narrative/analytical), voice
+    (neutral/first_person/academic). Frontend hydrates the preset
+    strip from this once at mount."""
+    return kiln_engine.list_presets()
+
+
+@app.get("/kiln/sources", response_model=list[schemas.KilnSourceOut])
+def kiln_sources() -> list[dict]:
+    """Cluster sources available for compilation. Uses the standard
+    community detection pass; each row carries the label, palette
+    color, size, and top distinctive terms so the picker can render
+    without a second call."""
+    graph = synapse.compute_graph()
+    cmap = {node["id"]: node.get("community", 0) for node in graph.nodes}
+    notes_by_id = {n["id"]: n for n in store.all_notes()}
+    communities = community.build_communities(cmap, notes_by_id)
+    out: list[dict] = []
+    for c in communities:
+        if c.size < 2:
+            continue
+        out.append(
+            {
+                "kind": "cluster",
+                "id": c.id,
+                "label": c.name,
+                "color": c.color,
+                "size": c.size,
+                "terms": c.terms,
+            }
+        )
+    return out
+
+
+@app.post("/kiln/compile", response_model=schemas.KilnManuscriptOut)
+def kiln_compile(req: schemas.KilnCompileIn) -> dict:
+    """Compile a manuscript from a cluster or a research question.
+    Deterministic — same source + same preset ⇒ byte-identical output,
+    same ``manuscript_id``. See ``kiln.py`` for the full physics."""
+    try:
+        manuscript = kiln_engine.compile_manuscript(
+            source_kind=req.source_kind,
+            source_id=req.source_id,
+            question=req.question,
+            stance=req.stance,
+            length=req.length,
+            voice=req.voice,
+            include_pull_quotes=req.include_pull_quotes,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return kiln_engine.serialise(manuscript)
+
+
+@app.post("/kiln/export.md")
+def kiln_export(req: schemas.KilnCompileIn) -> Response:
+    """Portable Markdown export — title, subtitle, health strip,
+    per-section prose with numeric footnotes, pull-quotes, and a
+    footnote index. Paste-anywhere publishable draft."""
+    try:
+        manuscript = kiln_engine.compile_manuscript(
+            source_kind=req.source_kind,
+            source_id=req.source_id,
+            question=req.question,
+            stance=req.stance,
+            length=req.length,
+            voice=req.voice,
+            include_pull_quotes=req.include_pull_quotes,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    md = kiln_engine.to_markdown(manuscript)
+    return Response(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="kiln-{manuscript.manuscript_id}.md"'
+        },
+    )
+
+
+@app.get("/kiln/seed", response_model=schemas.KilnManuscriptOut)
+def kiln_seed() -> dict:
+    """One-call demo payload — compiles the largest cluster in the
+    vault using the default (standard / expository / neutral) preset
+    so the frontend has real content on first paint."""
+    graph = synapse.compute_graph()
+    cmap = {node["id"]: node.get("community", 0) for node in graph.nodes}
+    notes_by_id = {n["id"]: n for n in store.all_notes()}
+    communities = community.build_communities(cmap, notes_by_id)
+    if not communities:
+        raise HTTPException(status_code=404, detail="vault is empty — add some notes first")
+    largest = max(communities, key=lambda c: c.size)
+    try:
+        manuscript = kiln_engine.compile_manuscript(
+            source_kind="cluster",
+            source_id=largest.id,
+            stance="expository",
+            length="brief",
+            voice="neutral",
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return kiln_engine.serialise(manuscript)
+
+
+# ---------------------------------------------------------------- muse
+
+
+@app.get("/muse/kinds", response_model=list[schemas.MuseCardKindOut])
+def muse_kinds() -> list[dict]:
+    """Static catalog of the five Muse card kinds — id · label · glyph
+    · tagline · color. Frontend hydrates the kind filter legend from
+    this once at mount."""
+    return muse_engine.list_card_kinds()
+
+
+@app.get("/muse", response_model=schemas.MuseReportOut)
+def muse_report(
+    limit: int = Query(muse_engine.DEFAULT_LIMIT, ge=1, le=48),
+    per_kind: int = Query(muse_engine.DEFAULT_PER_KIND, ge=1, le=12),
+    kinds: str | None = Query(
+        None,
+        description="Comma-separated subset of kinds; default = all five.",
+    ),
+) -> dict:
+    """Serendipity sweep — returns the ranked report of non-obvious
+    connections the graph doesn't already surface. Deterministic:
+    same vault + same knobs → same ``muse_id``."""
+    kinds_list = [k.strip() for k in kinds.split(",")] if kinds else None
+    if kinds_list:
+        kinds_list = [k for k in kinds_list if k]
+    try:
+        report = muse_engine.compute_muse(
+            limit=limit,
+            per_kind=per_kind,
+            kinds=kinds_list,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return muse_engine.serialise(report)
+
+
+@app.get("/muse/export.md")
+def muse_export(
+    limit: int = Query(muse_engine.DEFAULT_LIMIT, ge=1, le=48),
+    per_kind: int = Query(muse_engine.DEFAULT_PER_KIND, ge=1, le=12),
+    kinds: str | None = Query(None),
+) -> Response:
+    """Portable Markdown export of the current serendipity report —
+    paste-anywhere digest of non-obvious connections in the vault."""
+    kinds_list = [k.strip() for k in kinds.split(",")] if kinds else None
+    if kinds_list:
+        kinds_list = [k for k in kinds_list if k]
+    try:
+        report = muse_engine.compute_muse(
+            limit=limit,
+            per_kind=per_kind,
+            kinds=kinds_list,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    md = muse_engine.to_markdown(report)
+    return Response(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="muse.md"'},
     )

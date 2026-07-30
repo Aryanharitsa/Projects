@@ -1114,3 +1114,163 @@ class PrismComputeIn(BaseModel):
     top_k_per_lens: int = Field(3, ge=1, le=8)
     floor_sim: float = Field(0.16, ge=0.0, le=0.9)
     lens_ids: list[str] | None = None
+
+
+# ---------------------------------------------------------------- kiln
+
+
+class KilnPresetSectionOut(BaseModel):
+    id: str
+    label: str
+    weight: float
+
+
+class KilnStancePresetOut(BaseModel):
+    id: str
+    label: str
+    tagline: str
+    section_ids: list[str]
+    sections: list[KilnPresetSectionOut]
+
+
+class KilnLengthPresetOut(BaseModel):
+    id: str
+    label: str
+    words: int
+
+
+class KilnVoicePresetOut(BaseModel):
+    id: str
+    label: str
+    opener: str
+
+
+class KilnPresetsOut(BaseModel):
+    length: list[KilnLengthPresetOut]
+    stance: list[KilnStancePresetOut]
+    voice: list[KilnVoicePresetOut]
+
+
+class KilnPlacedSentenceOut(BaseModel):
+    text: str
+    note_id: int
+    footnote: int
+    quote_score: float
+    is_pull_quote: bool = False
+
+
+class KilnSectionOut(BaseModel):
+    id: str
+    label: str
+    lead_in: str
+    body_paragraphs: list[list[KilnPlacedSentenceOut]]
+    pull_quote: KilnPlacedSentenceOut | None = None
+    word_count: int
+    word_budget: int
+    coverage: float
+    fingerprint_hits: int
+    sentence_count: int
+
+
+class KilnFootnoteOut(BaseModel):
+    number: int
+    note_id: int
+    title: str
+    reuse_count: int
+    cluster_id: int | None = None
+    cluster_color: str | None = None
+
+
+class KilnHealthOut(BaseModel):
+    score: int
+    band: Literal["thin", "draft", "ready", "ship"]
+    coverage_mean: float
+    coverage_min: float
+    coverage_max: float
+    redundancy_ratio: float
+    citation_diversity: float
+    readability_flesch: float
+    evidence_density: float
+
+
+class KilnManuscriptOut(BaseModel):
+    manuscript_id: str
+    title: str
+    subtitle: str
+    opener: str
+    stance: str
+    length: str
+    voice: str
+    source_kind: Literal["cluster", "question"]
+    source_id: int | str | None = None
+    source_label: str
+    target_word_count: int
+    actual_word_count: int
+    sections: list[KilnSectionOut]
+    footnotes: list[KilnFootnoteOut]
+    health: KilnHealthOut
+    pull_quotes: list[KilnPlacedSentenceOut]
+    stats: dict
+    config: dict
+
+
+class KilnCompileIn(BaseModel):
+    source_kind: Literal["cluster", "question"]
+    source_id: int | None = None
+    question: str | None = Field(default=None, max_length=400)
+    stance: Literal["expository", "argumentative", "narrative", "analytical"] = "expository"
+    length: Literal["brief", "standard", "deep"] = "standard"
+    voice: Literal["neutral", "first_person", "academic"] = "neutral"
+    include_pull_quotes: bool = True
+
+
+class KilnSourceOut(BaseModel):
+    """One entry in the picker rail — a cluster the user can compile from."""
+    kind: Literal["cluster"]
+    id: int
+    label: str
+    color: str
+    size: int
+    terms: list[str]
+
+
+# ---------------------------------------------------------------- muse
+
+
+class MuseCardKindOut(BaseModel):
+    id: Literal["antipode", "whisper", "backchannel", "constellation", "signature"]
+    label: str
+    glyph: str
+    tagline: str
+    color: str
+
+
+class MuseNoteRefOut(BaseModel):
+    note_id: int
+    title: str
+    excerpt: str
+    cluster_id: int | None = None
+    cluster_name: str | None = None
+    cluster_color: str | None = None
+
+
+class MuseCardOut(BaseModel):
+    id: str
+    kind: Literal["antipode", "whisper", "backchannel", "constellation", "signature"]
+    glyph: str
+    title: str
+    rationale: str
+    score: float
+    notes: list[MuseNoteRefOut]
+    terms: list[str] = Field(default_factory=list)
+    extra: dict = Field(default_factory=dict)
+
+
+class MuseReportOut(BaseModel):
+    muse_id: str
+    cards: list[MuseCardOut]
+    kind_counts: dict[str, int]
+    vault_size: int
+    serendipity_score: int
+    generated_at: str
+    config: dict

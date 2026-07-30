@@ -15,6 +15,8 @@ import { NoteComposer } from "@/components/NoteComposer";
 import { OrphanRescue } from "@/components/OrphanRescue";
 import { PathFinder } from "@/components/PathFinder";
 import { Prism } from "@/components/Prism";
+import { Kiln } from "@/components/Kiln";
+import { Muse } from "@/components/Muse";
 import { Pulse } from "@/components/Pulse";
 import { Recall } from "@/components/Recall";
 import { SearchBar } from "@/components/SearchBar";
@@ -79,6 +81,11 @@ export default function Page() {
   const [vaultSnapshotCount, setVaultSnapshotCount] = useState<number | null>(null);
   const [prismOpen, setPrismOpen] = useState(false);
   const [prismLensCount, setPrismLensCount] = useState<number | null>(null);
+  const [kilnOpen, setKilnOpen] = useState(false);
+  const [kilnSourceCount, setKilnSourceCount] = useState<number | null>(null);
+  const [museOpen, setMuseOpen] = useState(false);
+  const [museScore, setMuseScore] = useState<number | null>(null);
+  const [museCardCount, setMuseCardCount] = useState<number | null>(null);
   const [composerDraft, setComposerDraft] = useState<NoteDraft | null>(null);
 
   // Trails — the active trail (when the player is open) flows up here
@@ -332,6 +339,24 @@ export default function Page() {
     };
   }, []);
 
+  // Kiln badge — number of compilable cluster sources. Refreshed when
+  // the graph mutates because clusters can split, merge, or emerge as
+  // notes are added.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .kilnSources()
+      .then((rows) => {
+        if (!cancelled) setKilnSourceCount(rows.length);
+      })
+      .catch(() => {
+        if (!cancelled) setKilnSourceCount(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [graph]);
+
   // Vault badge — how many local snapshots the user has frozen. Cheap
   // probe (one row per snapshot) so we can render the count next to the
   // header pill without opening the modal.
@@ -349,6 +374,34 @@ export default function Page() {
       cancelled = true;
     };
   }, [graph, vaultOpen]);
+
+  // Muse badge — cheap probe of the serendipity score so the pill can
+  // signal at-a-glance how much surprise the vault is currently holding.
+  // Recomputes on graph refresh and on modal close (the modal itself
+  // recomputes when opened; this keeps the badge honest between visits).
+  useEffect(() => {
+    if (!graph || graph.nodes.length < 2) {
+      setMuseScore(0);
+      setMuseCardCount(0);
+      return;
+    }
+    let cancelled = false;
+    api
+      .muse({ limit: 12, per_kind: 4 })
+      .then((r) => {
+        if (cancelled) return;
+        setMuseScore(r.serendipity_score);
+        setMuseCardCount(r.cards.length);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setMuseScore(null);
+        setMuseCardCount(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [graph, museOpen]);
 
   const handleCreate = useCallback(
     async (payload: { title: string; body: string; tags: string[] }) => {
@@ -483,6 +536,11 @@ export default function Page() {
         vaultSnapshotBadge={vaultSnapshotCount ?? undefined}
         onOpenPrism={() => setPrismOpen(true)}
         prismLensCount={prismLensCount ?? undefined}
+        onOpenKiln={() => setKilnOpen(true)}
+        kilnSourceCount={kilnSourceCount ?? undefined}
+        onOpenMuse={() => setMuseOpen(true)}
+        museSerendipityScore={museScore ?? undefined}
+        museCardCount={museCardCount ?? undefined}
       />
 
       <DailyBrief
@@ -689,6 +747,33 @@ export default function Page() {
             tags: draft.tags,
           })
         }
+      />
+
+      <Kiln
+        open={kilnOpen}
+        onClose={() => setKilnOpen(false)}
+        seedClusterId={selected?.community ?? null}
+        onSelectNote={(id) => {
+          const real = nodes.find((n) => n.id === id);
+          if (real) {
+            setSelected(real);
+            setIsolated(null);
+            setKilnOpen(false);
+          }
+        }}
+      />
+
+      <Muse
+        open={museOpen}
+        onClose={() => setMuseOpen(false)}
+        onSelectNote={(id) => {
+          const real = nodes.find((n) => n.id === id);
+          if (real) {
+            setSelected(real);
+            setIsolated(null);
+            setMuseOpen(false);
+          }
+        }}
       />
 
       <div className="mx-auto w-full max-w-[1600px] px-6 py-6 grid grid-cols-12 gap-6 flex-1">

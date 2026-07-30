@@ -88,6 +88,33 @@ they're generated.
 
 ---
 
+## What's new — Ramp (Day 97)
+
+Every prior Credicrew surface answers a *hiring* question. Match ranks
+fit, Roles moves people through pipeline, Interview Kit runs the loop,
+Decision Studio aggregates, Verdict explains why, Brief preps the
+panelist, Offer benchmarks comp, Reference closes the last mile, Anchor
+watches drop-off risk. Nothing answered the question the manager types
+into a blank doc the morning the offer is signed:
+
+> "OK — they said yes. What are they doing on day 1, week 2, month 3?"
+
+**Ramp** (`/ramp`) is that blank doc, filled. Given the role's
+`QueryPlan` + the candidate's profile + (optionally) their filled-in
+`InterviewRecord`, it composes a deterministic **30 / 60 / 90-day
+onboarding plan**:
+
+- **Readiness score** — `0.35 · match + 0.30 · loop + 0.15 · seniority + 0.20 · gap-coverage`, tiered `Guarded` · `Watch` · `Nominal` · `Strong` with a tier-specific manager blurb.
+- **Skill-gap ladders** — every missing plan-skill becomes a hand-authored 2–4-item curriculum (read → pair → build) anchored on the right window; the first two gaps land in M30, next two in M60, rest in M90. Fallback rungs by category (`frontend` · `backend` · `data` · `infra` · `ml` · `language` · `cross`) so any skill in the vocabulary gets a rung, not `[]`.
+- **Milestones** — 3–4 measurable outcomes per window with focus keys picked from role skills + gap keys + strongest interview-dim signal, plus meetings-per-week budget.
+- **Week-by-week timeline** — 13 rows across `Land / Trace / Ship / Read / Own / Extend / Review / Design / Deliver / Handoff / Lead / Compress / Steady-state`, each with 2–3 objectives, 3 activities, 1–2 deliverables, a meetings count that tapers within the window (M30 8 → M90 3), and a study/shipping hour split scaled by seniority (junior ×1.35, senior ×0.75) and +4h/wk on stretch roles.
+- **Support graph** — buddy · mentor · skip-level · on-call pair, each with hours/week and active-window chips.
+- **Meeting cadence** — 7 rituals (1:1, buddy sync, mentor pair, skip-level, standup, design/RFC review, on-call), frequency tuned by seniority.
+- **Watchpoints** — one-line signals + next-move on named weeks (1, 2, 3, 4, 5, 6, 8, 9, 11, 12), only firing when the state that would trigger the signal is possible (e.g. senior+ RFC watchpoint only for senior/staff/lead/principal).
+- **Cost roll-up** — total onboarding hours split candidate study / candidate shipping / mentor / buddy, plus a study:ship ratio.
+
+Mirrored byte-for-byte in `backend/app/services/ramp.py` (`POST /ramp/compose`, `POST /ramp/markdown`, `GET /ramp/defaults`), so an agentic caller gets the same milestones, the same weeks, the same watchpoints, the same numbers.
+
 ## What's new — Anchor (Day 92)
 
 Every other Credicrew surface answers *who should I hire?* — Match ranks

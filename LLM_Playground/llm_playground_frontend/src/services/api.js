@@ -962,6 +962,35 @@ class ApiService {
     return this.request('/curtain/seed');
   }
 
+  // ─── Studio Attest — Claim-Verification & Grounding (Day 98) ─────────────
+  async attestDefaults() {
+    return this.request('/attest/defaults');
+  }
+  async attestScenario(sid) {
+    return this.request(`/attest/scenarios/${encodeURIComponent(sid)}`);
+  }
+  async attestScore(payload) {
+    return this.request('/attest/score', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async attestCompare(payload) {
+    return this.request('/attest/compare', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async attestContract(payload) {
+    return this.request('/attest/contract', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async attestSeed() {
+    return this.request('/attest/seed');
+  }
+
   // ─── Studio Insights ───────────────────────────────────────────────────────
   // Cross-cutting analytics over the whole run history: model scorecards, the
   // quality/cost efficiency frontier, spend timeline, and provider roll-up.

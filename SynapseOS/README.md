@@ -13,10 +13,26 @@
 > vault has learned about that question since the last time you looked.
 > **Vault** hands your whole second brain back to you as a portable JSON
 > or Markdown ZIP — round-trippable, snapshot-able, Obsidian-readable,
-> no lock-in. **Prism** (new) picks a target — a note, a cluster
+> no lock-in. **Prism** picks a target — a note, a cluster
 > centroid, or an ad-hoc question — and interrogates the entire vault
 > through eight canonical perspectives at once, showing you where your
 > thinking has depth and where it has a hole.
+> **Kiln** takes a cluster or a research question and *compiles a
+> publish-ready manuscript* out of your own atoms — expository /
+> argumentative / narrative / analytical stance, brief / standard / deep
+> length, neutral / first-person / academic voice — with a section
+> skeleton, inline numeric citations back to source notes, pull quotes,
+> a manuscript-health score, and a byte-stable `manuscript_id` so the
+> same source + preset always produces the same draft.
+> **Muse** (new) is the serendipity engine — five card kinds surface
+> the connections your graph *doesn't* draw: **antipodes** (distant
+> notes sharing a rare pivot term), **whispers** (a rare term
+> spanning ≥ 2 clusters), **backchannels** (structural twins with
+> different topics — analogy fuel), **constellations** (near-miss
+> cliques below the synapse floor, ready to be named), and
+> **signatures** (your own turns of phrase recurring across ≥ 30-day
+> spans). A byte-stable `muse_id` and a composite serendipity score
+> (0–100) roll up the whole vault at a glance.
 
 SynapseOS is a personal knowledge system with one opinionated idea:
 **the graph is the product**. You write atomic thoughts; embeddings form
@@ -26,6 +42,248 @@ your second brain on a plate.
 
 No folders. No manual `[[backlinks]]`. No cloud lock-in. Runs on your
 machine in a minute.
+
+---
+
+## What's new — Muse · serendipity engine (Day 99)
+
+Every SynapseOS surface up to this point makes the graph *more legible*.
+Compass grows a citation-stitched answer alongside your reading queue.
+Prism turns one idea over through eight lenses. Kiln compiles a
+publish-ready manuscript out of vault atoms. Chronicle traces a
+cluster's biography over time. Pulse says what changed this week. Spark
+proposes the next atom to write.
+
+All of that is *deterministic legibility* over the graph you can already
+see. What they don't do — what no PKM tool does well — is surface the
+**non-obvious connections your graph is invisibly carrying**: two notes
+sitting on opposite sides of embedding space that happen to share a
+rare distinctive word; a phrase that quietly recurs across three
+otherwise-unconnected clusters; a triangle of notes whose pairwise
+cosines all sit just below the synapse floor and would form their own
+cluster if you nudged τ down; the recurring turns-of-phrase across
+months that reveal your own writer's fingerprint.
+
+Click **✧ muse** in the header (a new pill next to Kiln) and five
+card kinds cover five distinct serendipity pathologies:
+
+| kind | glyph | trigger |
+|---|:-:|---|
+| **Antipode** | `⇌` | Two notes whose cosine sits below `FAR_SIM = 0.045` but that share a rare pivot term (`df ≤ 3`, `len ≥ 6`). A hidden bridge the graph would never draw at any reasonable τ. |
+| **Whisper** | `≋` | A rare term (`df ∈ [2, 3]`, `len ≥ 6`) whose occurrences span **≥ 2 clusters**. An emerging cross-cluster theme quietly forming under the surface. |
+| **Backchannel** | `⇋` | Two notes whose *structural fingerprint* (sentence-count band × hedge/assertive-ratio band × question-ratio band) matches exactly, but whose topics are distinct (`cosine < 0.14`). Cross-domain analogy fuel. |
+| **Constellation** | `✷` | A triangle/quadrangle/pentagon of notes whose pairwise cosines all sit in the near-miss zone `[0.10, 0.14]` — below your current synapse floor. Nudge τ down to the reported value and the cluster draws itself. |
+| **Signature** | `✎` | A rare 2/3-gram that appears in **≥ 3 notes** spread over **≥ 30 days**, capped at ≤ 30% of the vault (so your default vocabulary doesn't over-fire). Your own linguistic tic, surfaced back at you. |
+
+Every card carries: a **glyph**, a **kind chip**, a **score bar** in
+[0, 1] (composite of distance / rarity / cross-cluster / temporal span
+depending on kind), a one-sentence **rationale**, the **pivot terms**
+(when applicable), and the **participating notes** with a
+term-weighted best-excerpt + a cluster chip + a click-through to open
+the note in the Inspector. Kind-specific chips ride alongside the
+score bar: the cosine for antipodes/backchannels, the note-count and
+cluster-spread for whispers, the `size` and `suggested_tau` for
+constellations, the note-count and day-span for signatures.
+
+**Physics — pure stdlib, deterministic**
+
+1. **Inverted index.** Tokenise every note's title+body (word regex +
+   3-char minimum + a compact stoplist) into a `term → note_id[]`
+   inverted index and a `note_id → term set` cache. Everything else
+   reads from these two structures.
+2. **Antipode sweep.** For every rare term (`df ∈ [2, 3]`, `len ≥ 6`),
+   enumerate every pair carrying it. Keep pairs whose cosine sits
+   below `FAR_SIM`. Score = `0.55 · distance_score + 0.25 ·
+   cluster_gap + 0.20 · rarity_score`. Dedup pairs across pivot terms
+   — keep the highest-scoring version and roll the shared rare terms
+   into the card's term list.
+3. **Whisper sweep.** For every term with `df ∈ [2, 3]`, `len ≥ 6`,
+   collect the notes carrying it and check their cluster membership.
+   Skip terms confined to one cluster. Score = `0.5 · cluster_spread +
+   0.3 · rarity + 0.2 · length_bonus`.
+4. **Backchannel sweep.** Compute a `(sentence_count_band,
+   question_ratio_band, stance_marker_ratio_band)` fingerprint for
+   every note, bucket, then enumerate cross-cluster pairs in each
+   bucket whose cosine is below `NEAR_MISS_HI`. Score = `0.55 ·
+   topic_gap + 0.45 · fingerprint_similarity`.
+5. **Constellation sweep.** Build a near-miss adjacency graph
+   (`cosine ∈ [0.10, 0.14]`) and grow maximal cliques of size 3..5
+   greedily, seeded highest-degree-first, extending the clique by the
+   neighbour with the strongest mean weight against the current
+   members. Superset pruning drops a discovered triangle in favour of
+   a pentagon that contains it. Score = `0.55 · (mean_weight /
+   near_miss_hi) + 0.30 · cluster_diversity + 0.15 · size_bonus`.
+6. **Signature sweep.** Build `(2/3-gram → note_id[])`; keep grams
+   that appear in `≥ 3 notes`, span `≥ 30 days` between first & last
+   occurrence, and don't exceed 30% of vault density. Score = `0.55 ·
+   span_score + 0.30 · repetition_score + 0.15 · cross_cluster_score`.
+7. **Interleaved rank.** Sort each kind's cards by score. Then, up to
+   the global `limit`, greedily pick the highest-scoring
+   next-in-bucket across all kinds so the report reads diverse rather
+   than "the top-10 antipodes and nothing else."
+8. **Determinism.** Every card carries a `sha1(kind · sorted
+   evidence_ids · pivot_terms)[:12]` id. The whole report ships a
+   `muse_id = sha256(sorted card_ids · non-timestamp knobs)[:16]` so
+   the same vault + same knobs return byte-identical payloads.
+9. **Serendipity score.** `50 · (picked / limit) + 50 · (represented
+   kinds / 5)` — rewards both volume *and* kind diversity so a report
+   full of one kind isn't rated the same as a report spanning all
+   five.
+
+**API surface**
+
+| endpoint | verb | returns |
+|---|---|---|
+| `/muse/kinds` | GET | Static catalog: `id · label · glyph · tagline · color` for all five kinds. |
+| `/muse` | GET | Full report; query params `?limit=`, `?per_kind=`, `?kinds=` (comma-separated). |
+| `/muse/export.md` | GET | Portable Markdown digest with counts strip + one section per card. |
+
+Sample card payload (whisper kind):
+
+```json
+{
+  "id": "9f2a7c1b3e08",
+  "kind": "whisper",
+  "glyph": "≋",
+  "title": "whisper: \"thermocline\"",
+  "rationale": "\"thermocline\" appears in 3 notes across 3 clusters (attention, ferment, ocean). That's a quiet cross-domain thread worth naming.",
+  "score": 0.567,
+  "notes": [
+    {
+      "note_id": 2,
+      "title": "Attention as retrieval",
+      "excerpt": "Thermocline patterns appear in deep networks.",
+      "cluster_id": 0,
+      "cluster_name": "attention",
+      "cluster_color": "#22d3ee"
+    },
+    { "note_id": 6, "title": "Fermentation timelines", "excerpt": "…", "…": "…" },
+    { "note_id": 7, "title": "Ocean stratification", "excerpt": "…", "…": "…" }
+  ],
+  "terms": ["thermocline"],
+  "extra": { "note_count": 3, "cluster_count": 3, "clusters": ["attention","ferment","ocean"] }
+}
+```
+
+**Frontend** — new `Muse.tsx` (~600 LOC) rendered as a centered modal
+with a conic-gradient **serendipity ring** in the header, a
+three-column layout (kind filter + knobs on the left rail, physics
+plate underneath; cards in the center; header with recompute / copy
+.md / download .md). Kind toggles recompute live; both `limit` and
+`per_kind` are dial-in ranges that fire a fresh compute on release.
+Each card lights up in its kind's palette (violet · cyan · pink ·
+lime · amber). The Header carries a new **`✧ muse`** pill whose
+score-bearing badge tints cyan below 40, violet between 40 and 70,
+fuchsia at 70+ — so a suddenly-serendipitous vault reads at a glance
+from the header alone without opening the modal.
+
+**Verification** — `py_compile` clean; FastAPI `TestClient` end-to-end
+smoke over `/muse/kinds` (5 kinds), `/muse` (13-note seed → 11 cards
+across 4 kinds, serendipity 85/100), `/muse?kinds=whisper` (kind
+filter honoured), `/muse?kinds=nonsense` (400), and `/muse/export.md`
+(paste-ready Markdown); determinism verified — two identical calls
+return the same `muse_id` and byte-equal payloads modulo
+`generated_at`. Empty vault returns an empty report. `pnpm build`
+clean, TypeScript green, all lint gates pass.
+
+Net effect: SynapseOS has spent every prior surface making the graph
+you can already see *more* legible. Muse is the first surface that
+reads the graph you *can't* see — the invisible edges, the whispered
+themes, the near-miss cliques, the fingerprints of your own thinking.
+Same design contract as every other engine: deterministic, pure
+stdlib, portable Markdown export, no LLM calls.
+
+---
+
+## What's new — Kiln · manuscript compiler (Day 94)
+
+Every SynapseOS surface up to this point *reads* the vault. Compass
+grows a working answer next to your reading queue. Prism turns one idea
+over through eight lenses. Synthesis paraphrases a cluster into a
+paragraph. Chronicle tells the biography of one cluster. Pulse says
+what changed this week. Spark proposes the next atom to write.
+
+None of them do the last mile every knowledge worker needs the moment
+they've done the reading: **compile the atoms into a publish-ready
+draft.** Pointing at a cluster and asking "give me the essay" was the
+one surface still missing.
+
+Click **🔥 kiln** in the header (a new pill next to Prism) and Kiln
+opens as a full-screen studio. Pick a **source** — a cluster from the
+palette or a research question typed in free-form. Pick a **length**
+(brief / standard / deep — 800 / 1500 / 2800 target words), a
+**stance** (expository / argumentative / narrative / analytical), and
+a **voice** (neutral / first-person / academic). Hit *compile* and
+Kiln fires a byte-stable manuscript directly out of your own atoms.
+
+**Physics — pure stdlib, deterministic**
+
+1. **Source pool.** *Cluster* sources rank cluster members by
+   cosine-to-centroid, then borrow from graph neighbours so a small
+   cluster still fuels a long draft. *Question* sources rank the whole
+   vault by Compass-flavoured relevance
+   (`0.65·cosine + 0.25·jaccard + 0.10·title_hit`).
+2. **Sentence atlas.** Every candidate note is sentence-split; each
+   sentence gets an `info_score` (novelty vs. the vault's DF table), a
+   `claim_score` (hedge/assertive markers), and a
+   `quote_score = length_fit · (0.4 + 0.6·info) · (1 + 0.05·caps)`.
+3. **Skeleton.** One of four scaffolds per stance — argumentative uses
+   `Introduction · Thesis · Evidence · Counter-Argument · Rebuttal ·
+   Conclusion`, narrative uses `Origin · Development · Turning Point ·
+   Present State · Trajectory`, and so on. Each section carries a
+   fingerprint (6–10 seed keywords) and a fixed share of the total
+   word budget (weights sum to 1.0).
+4. **Round-robin auction.** Every round, each section grabs its next
+   top-fit unused sentence. Guarantees no section starves — round-1's
+   first pick lands in every section before any section gets round-2's.
+5. **Coherence walk.** Within a section, sentences are stitched in a
+   greedy nearest-neighbour walk over their term-overlap graph so
+   consecutive sentences share vocabulary.
+6. **Citations.** Every sentence tracks its source note; each note
+   gets one numeric footnote (`[1]`, `[2]`, …) assigned by first
+   appearance. Footnotes render at the bottom with title + note id +
+   reuse count.
+7. **Manuscript health.** Per-section `coverage = words_placed /
+   word_budget`; the headline `health = 100 · mean(coverage)` bands
+   into `thin` (<40) · `draft` (<65) · `ready` (<85) · `ship` (≥85).
+   Also reported: `redundancy_ratio` (mean Jaccard between adjacent
+   paragraphs), `citation_diversity` (1 − max_note_share of all cites),
+   `pull_quote_yield` (top-3 quote_score sentences), and `readability`
+   (simplified Flesch).
+8. **Determinism.** `manuscript_id = SHA-256(config +
+   sorted(note_ids))[:16]`. Same source + same preset ⇒
+   byte-identical manuscript, same footnote order, same health metrics.
+
+**API surface**
+
+| endpoint | verb | returns |
+|---|---|---|
+| `/kiln/presets` | GET | length · stance · voice catalogs |
+| `/kiln/sources` | GET | cluster picker rows (id · label · color · size · terms) |
+| `/kiln/compile` | POST | full manuscript payload |
+| `/kiln/export.md` | POST | portable Markdown draft |
+| `/kiln/seed` | GET | one-call demo compile from largest cluster |
+
+**Frontend** — new `Kiln.tsx` (~700 LOC) rendered as a full-screen
+modal. Three-pane layout: left rail with source picker + length /
+stance / voice pickers + physics panel; center article with the
+compiled manuscript, connectors, pull-quote callouts, footnote
+superscripts that jump to the inspector, and a footnote index; right
+rail with the manuscript-health conic-gradient ring, per-section
+coverage bars, top pull quotes, and the deterministic
+`manuscript_id`. Copy-md and download-md buttons on the header.
+
+**Verification** — `py_compile` clean; FastAPI `TestClient` end-to-end
+smoke over all 5 endpoints (200 on happy paths, 400 on empty question
+/ unknown cluster / unknown preset); determinism check — two identical
+POSTs return byte-equal payloads and matching `manuscript_id`; pnpm
+build clean, all lint gates green.
+
+Net effect: SynapseOS now closes the *read → write → publish* loop.
+Compass grows the working answer. Kiln compiles the finished draft.
+Both surfaces are read-only against your notes (they never write),
+both are deterministic (same input ⇒ same bytes), and both cite every
+sentence back to the atom it came from.
 
 ---
 
