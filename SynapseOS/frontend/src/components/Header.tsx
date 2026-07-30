@@ -44,6 +44,16 @@ type Props = {
   /** Count of compilable cluster sources — badges the Kiln pill so a
    *  growing vault stays visible without opening the modal. */
   kilnSourceCount?: number;
+  onOpenMuse?: () => void;
+  /** Composite serendipity score (0–100) from the current Muse report.
+   *  Rendered as the Muse pill's badge — a quick "how much surprise is
+   *  the vault holding right now" chip that lets the user decide whether
+   *  the modal is worth opening. */
+  museSerendipityScore?: number;
+  /** Total card count in the current report — surfaces when > 0 as a
+   *  small "N cards waiting" secondary indicator so a suddenly-quiet
+   *  vault doesn't get missed. */
+  museCardCount?: number;
 };
 
 export function Header({
@@ -78,6 +88,9 @@ export function Header({
   prismLensCount,
   onOpenKiln,
   kilnSourceCount,
+  onOpenMuse,
+  museSerendipityScore,
+  museCardCount,
 }: Props) {
   return (
     <header className="relative border-b border-white/5">
@@ -339,6 +352,37 @@ export function Header({
                   {kilnSourceCount}
                 </span>
               )}
+            </button>
+          )}
+          {onOpenMuse && (
+            <button
+              onClick={onOpenMuse}
+              className="relative inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-fuchsia-500/25 via-cyan-500/20 to-lime-400/20 ring-1 ring-fuchsia-400/45 hover:ring-fuchsia-400/80 px-3 py-1 font-mono text-[11px] text-ink-100 transition shadow-[0_0_20px_-8px_rgba(232,121,249,0.7)] hover:shadow-[0_0_28px_-6px_rgba(163,230,53,0.75)]"
+              aria-label="open muse"
+              title="Serendipity engine — surface non-obvious connections your graph doesn't show (antipodes, whispers, backchannels, constellations, your own linguistic signatures)"
+            >
+              <span aria-hidden className="text-fuchsia-300">✧</span>
+              muse
+              <span className="-ml-0.5 px-1 py-px rounded bg-gradient-to-r from-fuchsia-500/35 via-cyan-500/30 to-lime-400/25 ring-1 ring-white/10 text-[9px] uppercase tracking-widest text-ink-100">
+                new
+              </span>
+              {museSerendipityScore !== undefined &&
+                museSerendipityScore > 0 && (
+                  <span
+                    className={`ml-0.5 inline-flex items-center justify-center min-w-[1.4rem] h-[1.1rem] rounded-full text-[10px] px-1 ring-1 ${
+                      museSerendipityScore >= 70
+                        ? "bg-fuchsia-500/35 ring-fuchsia-300/70 text-fuchsia-100"
+                        : museSerendipityScore >= 40
+                          ? "bg-cyan-500/30 ring-cyan-300/60 text-cyan-100"
+                          : "bg-white/10 ring-white/20 text-ink-200"
+                    }`}
+                    title={`serendipity score ${museSerendipityScore}/100${
+                      museCardCount ? ` · ${museCardCount} cards` : ""
+                    }`}
+                  >
+                    {museSerendipityScore}
+                  </span>
+                )}
             </button>
           )}
           {onOpenBrief && (

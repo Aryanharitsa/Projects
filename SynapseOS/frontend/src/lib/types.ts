@@ -1233,3 +1233,59 @@ export type KilnCompileInput = {
   voice?: KilnVoiceId;
   include_pull_quotes?: boolean;
 };
+
+// -----------------------------------------------------------------
+// Muse — Serendipity Engine (Day 99)
+// -----------------------------------------------------------------
+
+export type MuseCardKindId =
+  | "antipode"
+  | "whisper"
+  | "backchannel"
+  | "constellation"
+  | "signature";
+
+export type MuseCardKind = {
+  id: MuseCardKindId;
+  label: string;
+  glyph: string;
+  tagline: string;
+  color: string;
+};
+
+export type MuseNoteRef = {
+  note_id: number;
+  title: string;
+  excerpt: string;
+  cluster_id: number | null;
+  cluster_name: string | null;
+  cluster_color: string | null;
+};
+
+export type MuseCard = {
+  id: string;
+  kind: MuseCardKindId;
+  glyph: string;
+  title: string;
+  rationale: string;
+  score: number;
+  notes: MuseNoteRef[];
+  terms: string[];
+  extra: Record<string, unknown>;
+};
+
+export type MuseReport = {
+  muse_id: string;
+  cards: MuseCard[];
+  kind_counts: Record<MuseCardKindId, number>;
+  vault_size: number;
+  serendipity_score: number;
+  generated_at: string;
+  config: Record<string, unknown>;
+};
+
+export type MuseQuery = {
+  limit?: number;
+  per_kind?: number;
+  kinds?: MuseCardKindId[];
+};

@@ -6,6 +6,9 @@ import type {
   KilnCompileInput,
   KilnManuscript,
   KilnPresets,
+  MuseCardKind,
+  MuseQuery,
+  MuseReport,
   AtomizeCommitResponse,
   AtomizeMode,
   AtomizeResponse,
@@ -610,6 +613,35 @@ export const api = {
         voice: payload.voice ?? "neutral",
         include_pull_quotes: payload.include_pull_quotes ?? true,
       }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`${res.status} ${res.statusText}: ${text}`);
+    }
+    return res.text();
+  },
+
+  // ---------------------------------------------------------------- muse
+
+  museKinds: () => j<MuseCardKind[]>(`/muse/kinds`),
+
+  muse: (q: MuseQuery = {}) => {
+    const params = new URLSearchParams();
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.per_kind !== undefined) params.set("per_kind", String(q.per_kind));
+    if (q.kinds && q.kinds.length) params.set("kinds", q.kinds.join(","));
+    const qs = params.toString();
+    return j<MuseReport>(`/muse${qs ? `?${qs}` : ""}`);
+  },
+
+  museExportMd: async (q: MuseQuery = {}): Promise<string> => {
+    const params = new URLSearchParams();
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.per_kind !== undefined) params.set("per_kind", String(q.per_kind));
+    if (q.kinds && q.kinds.length) params.set("kinds", q.kinds.join(","));
+    const qs = params.toString();
+    const res = await fetch(`${BASE}/muse/export.md${qs ? `?${qs}` : ""}`, {
+      cache: "no-store",
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");

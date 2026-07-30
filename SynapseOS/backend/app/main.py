@@ -33,6 +33,7 @@ from . import chat as chat_engine
 from . import chronicle as chronicle_engine
 from . import compass as compass_engine
 from . import kiln as kiln_engine
+from . import muse as muse_engine
 from . import prism as prism_engine
 from . import pulse as pulse_engine
 from . import recall as recall_engine
@@ -2029,3 +2030,67 @@ def kiln_seed() -> dict:
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return kiln_engine.serialise(manuscript)
+
+
+# ---------------------------------------------------------------- muse
+
+
+@app.get("/muse/kinds", response_model=list[schemas.MuseCardKindOut])
+def muse_kinds() -> list[dict]:
+    """Static catalog of the five Muse card kinds — id · label · glyph
+    · tagline · color. Frontend hydrates the kind filter legend from
+    this once at mount."""
+    return muse_engine.list_card_kinds()
+
+
+@app.get("/muse", response_model=schemas.MuseReportOut)
+def muse_report(
+    limit: int = Query(muse_engine.DEFAULT_LIMIT, ge=1, le=48),
+    per_kind: int = Query(muse_engine.DEFAULT_PER_KIND, ge=1, le=12),
+    kinds: str | None = Query(
+        None,
+        description="Comma-separated subset of kinds; default = all five.",
+    ),
+) -> dict:
+    """Serendipity sweep — returns the ranked report of non-obvious
+    connections the graph doesn't already surface. Deterministic:
+    same vault + same knobs → same ``muse_id``."""
+    kinds_list = [k.strip() for k in kinds.split(",")] if kinds else None
+    if kinds_list:
+        kinds_list = [k for k in kinds_list if k]
+    try:
+        report = muse_engine.compute_muse(
+            limit=limit,
+            per_kind=per_kind,
+            kinds=kinds_list,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return muse_engine.serialise(report)
+
+
+@app.get("/muse/export.md")
+def muse_export(
+    limit: int = Query(muse_engine.DEFAULT_LIMIT, ge=1, le=48),
+    per_kind: int = Query(muse_engine.DEFAULT_PER_KIND, ge=1, le=12),
+    kinds: str | None = Query(None),
+) -> Response:
+    """Portable Markdown export of the current serendipity report —
+    paste-anywhere digest of non-obvious connections in the vault."""
+    kinds_list = [k.strip() for k in kinds.split(",")] if kinds else None
+    if kinds_list:
+        kinds_list = [k for k in kinds_list if k]
+    try:
+        report = muse_engine.compute_muse(
+            limit=limit,
+            per_kind=per_kind,
+            kinds=kinds_list,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    md = muse_engine.to_markdown(report)
+    return Response(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="muse.md"'},
+    )

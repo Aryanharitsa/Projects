@@ -1232,3 +1232,45 @@ class KilnSourceOut(BaseModel):
     color: str
     size: int
     terms: list[str]
+
+
+# ---------------------------------------------------------------- muse
+
+
+class MuseCardKindOut(BaseModel):
+    id: Literal["antipode", "whisper", "backchannel", "constellation", "signature"]
+    label: str
+    glyph: str
+    tagline: str
+    color: str
+
+
+class MuseNoteRefOut(BaseModel):
+    note_id: int
+    title: str
+    excerpt: str
+    cluster_id: int | None = None
+    cluster_name: str | None = None
+    cluster_color: str | None = None
+
+
+class MuseCardOut(BaseModel):
+    id: str
+    kind: Literal["antipode", "whisper", "backchannel", "constellation", "signature"]
+    glyph: str
+    title: str
+    rationale: str
+    score: float
+    notes: list[MuseNoteRefOut]
+    terms: list[str] = Field(default_factory=list)
+    extra: dict = Field(default_factory=dict)
+
+
+class MuseReportOut(BaseModel):
+    muse_id: str
+    cards: list[MuseCardOut]
+    kind_counts: dict[str, int]
+    vault_size: int
+    serendipity_score: int
+    generated_at: str
+    config: dict
