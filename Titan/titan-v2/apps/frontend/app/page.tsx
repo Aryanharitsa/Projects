@@ -82,6 +82,14 @@ const FEATURES = [
     cta: "Open the queue",
   },
   {
+    href: "/adversary",
+    title: "Adversary",
+    eyebrow: "Red-team lab · detector evasion",
+    body: "Every other surface scores, clusters, follows, briefs, suppresses, or files — Adversary inverts the arrow. A deterministic red-team sweeps six typology-shaped attack templates against the exact detector configuration you'd ship tomorrow, ranks the evasions that survive, and proposes the smallest single-weight bump that closes each gap. Every attack is a working exploit, not a hypothetical.",
+    accent: "from-rose-500/35 via-violet-500/15 to-transparent",
+    cta: "Run the red team",
+  },
+  {
     href: "/kyc",
     title: "KYC Pipeline",
     eyebrow: "Identity",
@@ -101,8 +109,8 @@ const FEATURES = [
 
 const STATS = [
   { label: "Pattern detectors", value: "9" },
-  { label: "Risk surfaces", value: "6" },
-  { label: "Drift axes", value: "10" },
+  { label: "Risk surfaces", value: "20" },
+  { label: "Red-team templates", value: "6" },
   { label: "Laundering typologies", value: "6" },
   { label: "Watchlist entries", value: "30" },
   { label: "External ML deps", value: "0" },

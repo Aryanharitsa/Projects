@@ -147,6 +147,15 @@ POST   /aml/docket/{docket_id}/extend    take a statutory extension where allowe
 POST   /aml/docket/{docket_id}/receipt   attach regulator ack + chain-of-custody hash
 POST   /aml/docket/{docket_id}/withdraw  withdraw a docket with reason
 GET    /aml/docket/{docket_id}/export.md paste-able markdown filing memo
+
+Adversary — detector-evasion red-team lab (round-21, day-100)
+--------------------------------------------------------------
+GET    /aml/adversary/rules              verdict ladder + resistance ladder + every template
+GET    /aml/adversary/templates          template list only (compact — for UI chip row)
+GET    /aml/adversary/sample             full sweep over every template (demo one-click)
+POST   /aml/adversary/run                caller-driven sweep — filter templates, override
+                                         detector weights, pick top-K limit
+GET    /aml/adversary/export.md          paste-able markdown red-team report
 """
 
 from __future__ import annotations
@@ -157,6 +166,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+import adversary as adversary_engine
 import backtest as backtest_engine
 import cases as case_store
 import codex as codex_engine
@@ -177,7 +187,7 @@ import sar as sar_engine
 import triage as triage_engine
 import typology as typology_engine
 
-ENGINE_VERSION = "titan-aml/1.18.0"
+ENGINE_VERSION = "titan-aml/1.19.0"
 
 app = FastAPI(
     title="TITAN AML",
@@ -2126,5 +2136,94 @@ def docket_export(docket_id: str):
     report = docket_engine.report_for(docket)
     return PlainTextResponse(
         docket_engine.to_markdown(report),
+        media_type="text/markdown; charset=utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Adversary — detector-evasion red-team lab (round-21, day-100)
+# ---------------------------------------------------------------------------
+
+
+class AdversaryRunReq(BaseModel):
+    templates: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Restrict the sweep to specific template codes "
+            "(STRUC · FAN · RTRP · VBRST · ROUND · LAYER).  None ⇒ every template."
+        ),
+    )
+    weights_override: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Per-detector weight overrides, same shape as /aml/rules.",
+    )
+    limit: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=adversary_engine.MAX_LIMIT,
+        description="Top-K attack candidates to include in the report body.",
+    )
+
+
+@app.get("/aml/adversary/rules")
+def adversary_rules() -> Dict[str, Any]:
+    return adversary_engine.get_rules()
+
+
+@app.get("/aml/adversary/templates")
+def adversary_templates() -> Dict[str, Any]:
+    return {
+        "engine": "titan-adversary",
+        "version": adversary_engine.ADVERSARY_VERSION,
+        "templates": adversary_engine.get_templates(),
+    }
+
+
+@app.get("/aml/adversary/sample")
+def adversary_sample(
+    limit: Optional[int] = Query(default=None, ge=1, le=adversary_engine.MAX_LIMIT),
+) -> Dict[str, Any]:
+    return adversary_engine.run(
+        templates=None,
+        weights_override=None,
+        limit=limit or adversary_engine.DEFAULT_LIMIT,
+    )
+
+
+@app.post("/aml/adversary/run")
+def adversary_run(req: AdversaryRunReq = Body(default_factory=AdversaryRunReq)) -> Dict[str, Any]:
+    try:
+        return adversary_engine.run(
+            templates=req.templates,
+            weights_override=req.weights_override,
+            limit=req.limit or adversary_engine.DEFAULT_LIMIT,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/aml/adversary/export.md", response_class=None)
+def adversary_export(
+    templates: Optional[str] = Query(
+        default=None,
+        description="Comma-separated template codes (STRUC,FAN,...).",
+    ),
+    limit: Optional[int] = Query(default=None, ge=1, le=adversary_engine.MAX_LIMIT),
+):
+    from fastapi.responses import PlainTextResponse
+
+    template_codes = None
+    if templates:
+        template_codes = [t.strip().upper() for t in templates.split(",") if t.strip()]
+    try:
+        report = adversary_engine.run(
+            templates=template_codes,
+            weights_override=None,
+            limit=limit or adversary_engine.DEFAULT_LIMIT,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return PlainTextResponse(
+        adversary_engine.to_markdown(report),
         media_type="text/markdown; charset=utf-8",
     )
