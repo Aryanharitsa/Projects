@@ -1309,3 +1309,69 @@ async def aml_docket_export(docket_id: str):
         if r.status_code >= 400:
             raise HTTPException(status_code=r.status_code, detail=r.text)
         return PlainTextResponse(r.text, media_type="text/markdown; charset=utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Adversary proxies — detector-evasion red-team lab (round-21, day-100)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/aml/adversary/rules")
+async def aml_adversary_rules() -> Dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{AML_SVC}/aml/adversary/rules")
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return r.json()
+
+
+@app.get("/aml/adversary/templates")
+async def aml_adversary_templates() -> Dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{AML_SVC}/aml/adversary/templates")
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return r.json()
+
+
+@app.get("/aml/adversary/sample")
+async def aml_adversary_sample(limit: Optional[int] = None) -> Dict[str, Any]:
+    params = {"limit": limit} if limit else {}
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.get(f"{AML_SVC}/aml/adversary/sample", params=params)
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return r.json()
+
+
+@app.post("/aml/adversary/run")
+async def aml_adversary_run(payload: Dict[str, Any]) -> Dict[str, Any]:
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post(f"{AML_SVC}/aml/adversary/run", json=payload)
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail", r.text)
+            except Exception:
+                detail = r.text
+            raise HTTPException(status_code=r.status_code, detail=detail)
+        return r.json()
+
+
+@app.get("/aml/adversary/export.md")
+async def aml_adversary_export(
+    templates: Optional[str] = None,
+    limit: Optional[int] = None,
+):
+    from fastapi.responses import PlainTextResponse
+    params: Dict[str, Any] = {}
+    if templates:
+        params["templates"] = templates
+    if limit:
+        params["limit"] = limit
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.get(
+            f"{AML_SVC}/aml/adversary/export.md", params=params
+        )
+        if r.status_code >= 400:
+            raise HTTPException(status_code=r.status_code, detail=r.text)
+        return PlainTextResponse(r.text, media_type="text/markdown; charset=utf-8")

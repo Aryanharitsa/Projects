@@ -13,6 +13,77 @@ narrative — turning a wall of factor bars into "this looks like
 smurfing — here's the 86% confidence, here's the contributing evidence,
 here's the freeze-and-investigate paragraph".
 
+> **Day-100 — Adversary · detector-evasion red-team lab.**
+> Every prior TITAN surface reasons defensively — `risk` scores,
+> `network` clusters, `lineage` follows, `precedent` retrieves, `triage`
+> suppresses, `nexus` unwinds, `horizon` simulates rule changes, `codex`
+> composes the paragraph, `docket` owns the clock. **Adversary inverts
+> the arrow.** It is the deterministic red-team that searches
+> transaction-pattern space for the account that *would evade* the
+> current detector configuration — the shape that scores CLEAR / LOW /
+> MEDIUM (< `high`) while executing the mechanics of one of the six
+> canonical laundering typologies. Every synthesised attack is scored
+> by the exact same `risk.score_accounts()` call the AML Console runs,
+> so an evasion here is not a hypothetical — it is a working exploit
+> against the rules this instance would ship tomorrow. New
+> `apps/ai-aml/adversary.py` (~1,000 LOC, pure stdlib, **zero new
+> deps**, deterministic — same target + same weights + same templates ⇒
+> byte-equal `report_id`) drives the sweep across six attack templates:
+> **STRUC** (structuring around the CTR band) · **FAN** (fan-out
+> through mule ring) · **RTRP** (round-trip beyond the cycle gate) ·
+> **VBRST** (velocity ramp against the 5× gate) · **ROUND** (round-
+> amount masquerade) · **LAYER** (multi-jurisdiction layering). Each
+> template declares a small parameter grid (~40–120 combinations) with
+> a `plausibility` prior per value so the ranker prefers attacks a real
+> launderer would actually run. Each combination is materialised as a
+> batch of synthetic transactions attributed to a target account, run
+> through the risk engine, and reported with a composite score:
+> **`composite = 0.55·evasion + 0.30·stealth + 0.15·plausibility`**
+> (evasion = 100 − risk_score; stealth = 100 − max_detector_points;
+> plausibility = geometric-mean of parameter priors × 100).
+> Verdicts: **SEVERE ≥ 85 · MATERIAL ≥ 65 · PLAUSIBLE ≥ 45 · CAUGHT
+> otherwise**. **Hardening delta** — the killer feature — for every
+> surviving evasion the engine solves for the smallest single-detector
+> weight bump `k · w` (capped at 3× the current weight and clipped by
+> `MAX_WEIGHT = 60`) that would push the account across the `high`
+> threshold, using the identity `new_points = (w' / w) · current_points`.
+> A candidate is `hardenable` if any detector qualifies; the
+> consolidated **hardening plan** groups every hardenable attack by the
+> detector-to-bump and ranks them by coverage count. What the plan does
+> *not* cover is `structural` — attacks where no single ≤ 3× weight bump
+> closes the gap, meaning the detector configuration needs a new rule,
+> a threshold recalibration, or a new typology, not a weight tune.
+> Overall **resistance** (0..100) = `100 − mean(composite of surviving
+> evasions)` averaged across active templates; ladder:
+> **HARDENED ≥ 85 · RESILIENT ≥ 65 · SOFT ≥ 45 · EXPOSED otherwise**.
+> Surfaces at `/aml/adversary/{rules, templates, sample, run,
+> export.md}` behind the gateway; the default one-shot sweep runs 396
+> attacks in ~6s on a laptop.
+>
+> **Surface** — new `/adversary` route between Docket and Drift. Hero
+> centred on a **resistance ring** (0..100, tinted emerald/teal/amber/
+> rose by verdict ladder) with a `SEVERE · MATERIAL · PLAUSIBLE · CAUGHT`
+> verdict distribution strip, and four stat tiles (attacks run · evasions
+> · hardenable · structural). **Attack templates panel** — one card per
+> template with a per-template resistance bar in the template's palette,
+> an inline "grid" toggle that reveals the parameter descriptions and
+> value chips (opacity fading with plausibility prior), and click-to-
+> enable/disable toggles that filter the sweep. **Configuration** — a
+> weight-override rail for structuring / velocity / round-trip / fan-out
+> and a top-K slider, plus a Run / Reset control. **Top surviving
+> evasions** — expandable cards each showing the verdict pill + band pill
+> + template chip, a triple of evasion / stealth / plausibility bars, the
+> exact parameter tuple as chips, and — the money shot — a hardening
+> pill: `bump structuring 24 → 39 (1.63×) → high`, or `structural —
+> no weight bump ≤ 3× closes this` for the ones nothing simple fixes.
+> Expanding a card reveals the per-detector coverage bars (green/amber/
+> red by fire strength) and a sample-transactions block so the analyst
+> can *see* the attack. **Consolidated hardening plan** — one row per
+> detector, showing every attack that single bump would close and the
+> min/max multiplier band. **Rules footer** — verdict ladder + resistance
+> ladder + composite formula, always visible for auditor review. AML:
+> `titan-aml/1.19.0` · Adversary: `titan-adversary/1.0.0`.
+
 > **Day-95 — Docket · cross-jurisdictional filing clock & dispatcher.**
 > Every prior TITAN surface answers a *decision* question. Docket owns
 > the *operational* one: **which regulator gets the filing, how many

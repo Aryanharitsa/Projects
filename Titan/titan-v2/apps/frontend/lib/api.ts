@@ -3441,3 +3441,222 @@ export async function withdrawDocket(docketId: string, body: {
 export function docketExportUrl(docketId: string): string {
   return `${API_BASE}/aml/docket/${docketId}/export.md`;
 }
+
+
+// ---------------------------------------------------------------------------
+// Adversary — detector-evasion red-team lab (round-21, day-100)
+// ---------------------------------------------------------------------------
+
+export type AdversaryVerdict = "SEVERE" | "MATERIAL" | "PLAUSIBLE" | "CAUGHT";
+export type AdversaryResistance = "HARDENED" | "RESILIENT" | "SOFT" | "EXPOSED";
+export type AdversaryTemplateCode =
+  | "STRUC"
+  | "FAN"
+  | "RTRP"
+  | "VBRST"
+  | "ROUND"
+  | "LAYER";
+
+export type AdversaryParam = {
+  key: string;
+  label: string;
+  unit: string;
+  values: (string | number)[];
+  plausibility: number[];
+};
+
+export type AdversaryTemplateInfo = {
+  code: AdversaryTemplateCode;
+  label: string;
+  typology: string;
+  tagline: string;
+  description: string;
+  params: AdversaryParam[];
+  counterparty_pool: string[];
+  channels: string[];
+  geo_pool: string[];
+  combinations: number;
+};
+
+export type AdversaryHardening =
+  | {
+      hardenable: true;
+      already_flagged: false;
+      detector: string;
+      current_weight: number;
+      proposed_weight: number;
+      multiplier: number;
+      current_points: number;
+      projected_points: number;
+      projected_score: number;
+      projected_band: string;
+    }
+  | { hardenable: false; already_flagged: true; reason: string }
+  | { hardenable: false; already_flagged: false; reason: string };
+
+export type AdversaryFactor = {
+  name: string;
+  points: number;
+  weight: number;
+  detail: string;
+};
+
+export type AdversaryCandidate = {
+  attack_id: string;
+  template_code: AdversaryTemplateCode;
+  template_label: string;
+  typology: string;
+  tagline: string;
+  params: Record<string, string | number>;
+  risk_score: number;
+  band: string;
+  band_gap: number;
+  evasion: number;
+  stealth: number;
+  plausibility: number;
+  composite: number;
+  verdict: AdversaryVerdict;
+  verdict_colour: string;
+  verdict_blurb: string;
+  max_factor_points: number;
+  factors: AdversaryFactor[];
+  tx_count: number;
+  tx_gross: number;
+  counterparty_distinct: number;
+  sample_transactions: {
+    account_id: string;
+    counterparty: string;
+    amount: number;
+    timestamp: string;
+    channel: string;
+    geo: string;
+  }[];
+  hardening: AdversaryHardening;
+};
+
+export type AdversaryTemplateSummary = {
+  code: AdversaryTemplateCode;
+  label: string;
+  typology: string;
+  attempts: number;
+  evasions: number;
+  evasion_rate?: number;
+  top_composite: number;
+  top_attack_id?: string;
+  top_verdict?: AdversaryVerdict;
+  top_verdict_colour?: string;
+  mean_composite?: number;
+  resistance: number;
+  best_verdict: AdversaryVerdict;
+  best_verdict_colour: string;
+};
+
+export type AdversaryHardeningPlan = {
+  detector: string;
+  current_weight: number;
+  attacks_closed: {
+    attack_id: string;
+    template_code: AdversaryTemplateCode;
+    template_label: string;
+    composite: number;
+    verdict: AdversaryVerdict;
+    multiplier: number;
+  }[];
+  min_multiplier: number;
+  max_multiplier: number;
+  max_proposed_weight: number;
+  coverage_count: number;
+  templates_covered: AdversaryTemplateCode[];
+  recommended_weight: number;
+  recommended_multiplier: number;
+};
+
+export type AdversaryReport = {
+  engine: string;
+  version: string;
+  report_id: string;
+  anchor_ts: string;
+  target: { account_id: string; display_name: string };
+  config: {
+    templates_active: AdversaryTemplateCode[];
+    limit: number;
+    weights_override: Record<string, number>;
+    effective_weights: Record<string, number>;
+  };
+  summary: {
+    total_attacks: number;
+    evasions: number;
+    evasion_rate: number;
+    severe: number;
+    hardenable: number;
+    structural: number;
+    resistance: number;
+    resistance_label: AdversaryResistance;
+    resistance_colour: string;
+    band_distribution: Record<string, number>;
+    verdict_distribution: Record<AdversaryVerdict, number>;
+  };
+  templates: AdversaryTemplateSummary[];
+  top: AdversaryCandidate[];
+  hardening_plan: AdversaryHardeningPlan[];
+};
+
+export type AdversaryRules = {
+  engine: string;
+  version: string;
+  target: { account_id: string; display_name: string };
+  band_thresholds: Record<string, number>;
+  composite_weights: Record<string, number>;
+  verdict_ladder: { threshold: number; label: string; colour: string; blurb: string }[];
+  resistance_ladder: { threshold: number; label: string; colour: string }[];
+  max_hardening_multiplier: number;
+  default_limit: number;
+  max_limit: number;
+  templates: AdversaryTemplateInfo[];
+};
+
+export async function getAdversaryRules(): Promise<AdversaryRules> {
+  const r = await fetch(`${API_BASE}/aml/adversary/rules`);
+  if (!r.ok) throw new Error(`adversary rules failed (${r.status})`);
+  return r.json();
+}
+
+export async function getAdversarySample(limit?: number): Promise<AdversaryReport> {
+  const qs = new URLSearchParams();
+  if (limit) qs.set("limit", String(limit));
+  const url = qs.toString()
+    ? `${API_BASE}/aml/adversary/sample?${qs}`
+    : `${API_BASE}/aml/adversary/sample`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`adversary sample failed (${r.status})`);
+  return r.json();
+}
+
+export async function runAdversary(payload: {
+  templates?: AdversaryTemplateCode[];
+  weights_override?: Record<string, number>;
+  limit?: number;
+}): Promise<AdversaryReport> {
+  const r = await fetch(`${API_BASE}/aml/adversary/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `adversary run failed (${r.status})`);
+  }
+  return r.json();
+}
+
+export function adversaryExportUrl(opts: {
+  templates?: AdversaryTemplateCode[];
+  limit?: number;
+} = {}): string {
+  const qs = new URLSearchParams();
+  if (opts.templates && opts.templates.length) qs.set("templates", opts.templates.join(","));
+  if (opts.limit) qs.set("limit", String(opts.limit));
+  return qs.toString()
+    ? `${API_BASE}/aml/adversary/export.md?${qs}`
+    : `${API_BASE}/aml/adversary/export.md`;
+}
