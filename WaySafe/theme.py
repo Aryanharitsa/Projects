@@ -7760,3 +7760,654 @@ def render_almanac(report) -> None:
             """,
             unsafe_allow_html=True,
         )
+
+
+# ============================================================ Halo (Day 101) ==
+
+_HALO_BAND_HUES: dict = {
+    "GOLDEN":   ("#5EEAD4", "rgba(94,234,212,.14)", "rgba(94,234,212,.35)"),
+    "EXTENDED": ("#FBBF24", "rgba(251,191,36,.14)", "rgba(251,191,36,.35)"),
+    "ISOLATED": ("#F97316", "rgba(249,115,22,.14)", "rgba(249,115,22,.35)"),
+    "CRITICAL": ("#F87171", "rgba(248,113,113,.14)", "rgba(248,113,113,.35)"),
+}
+_HALO_VERDICT_HUES: dict = {
+    "RESILIENT": ("#5EEAD4", "rgba(94,234,212,.14)", "rgba(94,234,212,.35)"),
+    "GUARDED":   ("#38BDF8", "rgba(56,189,248,.14)", "rgba(56,189,248,.35)"),
+    "EXPOSED":   ("#FBBF24", "rgba(251,191,36,.14)", "rgba(251,191,36,.35)"),
+    "CRITICAL":  ("#F87171", "rgba(248,113,113,.14)", "rgba(248,113,113,.35)"),
+}
+_HALO_CAP_HUES: dict = {
+    "trauma":       "#F87171",   # red — trauma
+    "primary_care": "#FB923C",   # orange — primary care
+    "law":          "#60A5FA",   # blue — police
+    "rescue":       "#A78BFA",   # violet — fire/rescue
+    "refuge":       "#5EEAD4",   # teal — refuge
+}
+_HALO_CAP_LABELS: dict = {
+    "trauma":       "Trauma",
+    "primary_care": "Primary care",
+    "law":          "Police",
+    "rescue":       "Fire / rescue",
+    "refuge":       "Refuge",
+}
+_HALO_PRIORITY_HUES: dict = {
+    "critical": "#F87171",
+    "high":     "#FBBF24",
+    "medium":   "#38BDF8",
+    "low":      "#5EEAD4",
+}
+_HALO_SIGNAL_HUES: dict = {
+    "STRONG":   ("#5EEAD4", "rgba(94,234,212,.15)"),
+    "MODERATE": ("#38BDF8", "rgba(56,189,248,.15)"),
+    "WEAK":     ("#FBBF24", "rgba(251,191,36,.15)"),
+    "CRITICAL": ("#F87171", "rgba(248,113,113,.15)"),
+}
+
+
+def _halo_verdict_glyph(v: str) -> str:
+    return {
+        "RESILIENT": "✓",
+        "GUARDED":   "◐",
+        "EXPOSED":   "!",
+        "CRITICAL":  "✕",
+    }.get(v, "•")
+
+
+def _halo_inject_css() -> None:
+    """One-shot Halo CSS.  Idempotent per session (guarded by session_state)."""
+    if st.session_state.get("_halo_css_injected"):
+        return
+    st.markdown(
+        """
+        <style>
+        .ws-halo-hdr {
+          border: 1px solid rgba(148,163,184,.18);
+          border-radius: 18px;
+          padding: 18px 20px;
+          margin-bottom: 12px;
+          background: linear-gradient(180deg, rgba(15,23,42,.55) 0%, rgba(15,23,42,.20) 100%);
+        }
+        .ws-halo-hdr-row {
+          display: grid;
+          grid-template-columns: 140px 1fr;
+          gap: 20px;
+          align-items: center;
+        }
+        .ws-halo-ring {
+          --pct: 0;
+          --accent: #5EEAD4;
+          width: 130px;
+          height: 130px;
+          border-radius: 50%;
+          background:
+            radial-gradient(circle at center, rgba(15,23,42,.92) 0 56%, transparent 57%),
+            conic-gradient(var(--accent) calc(var(--pct) * 1%), rgba(148,163,184,.18) 0);
+          display: grid;
+          place-items: center;
+          box-shadow: 0 6px 26px rgba(0,0,0,.32);
+        }
+        .ws-halo-ring-inner { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+        .ws-halo-ring-num  { font-size: 32px; font-weight: 800; color: #E2E8F0; letter-spacing: .5px; line-height: 1; }
+        .ws-halo-ring-lbl  { font-size: 10px; text-transform: uppercase; color: #94A3B8; letter-spacing: 1.4px; }
+        .ws-halo-hdr-body  { color: #CBD5E1; }
+        .ws-halo-hdr-tags  { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px 0; }
+        .ws-halo-tag {
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          padding: 3px 10px;
+          border-radius: 999px;
+          letter-spacing: .8px;
+          border: 1px solid transparent;
+        }
+        .ws-halo-headline { font-size: 15px; font-weight: 600; color: #E2E8F0; line-height: 1.45; }
+        .ws-halo-meta { font-size: 12px; color: #94A3B8; margin-top: 6px; }
+        .ws-halo-panel {
+          border: 1px solid rgba(148,163,184,.15);
+          border-radius: 14px;
+          padding: 12px 14px;
+          margin-bottom: 10px;
+          background: rgba(15,23,42,.30);
+        }
+        .ws-halo-panel-title {
+          font-size: 11.5px;
+          text-transform: uppercase;
+          letter-spacing: 1.2px;
+          color: #94A3B8;
+          margin-bottom: 8px;
+          font-weight: 700;
+        }
+        .ws-halo-cap-grid {
+          display: grid;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          gap: 10px;
+        }
+        @media (max-width: 1100px) {
+          .ws-halo-cap-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+        @media (max-width: 720px) {
+          .ws-halo-cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        .ws-halo-cap {
+          border: 1px solid rgba(148,163,184,.18);
+          border-radius: 12px;
+          padding: 10px 12px;
+          background: rgba(15,23,42,.45);
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          min-height: 118px;
+        }
+        .ws-halo-cap-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+        }
+        .ws-halo-cap-dot { width: 10px; height: 10px; border-radius: 50%; }
+        .ws-halo-cap-name { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #94A3B8; font-weight: 700; }
+        .ws-halo-cap-band {
+          font-size: 9.5px;
+          font-weight: 700;
+          text-transform: uppercase;
+          padding: 2px 6px;
+          border-radius: 999px;
+          letter-spacing: .8px;
+          border: 1px solid transparent;
+        }
+        .ws-halo-cap-min { font-size: 22px; font-weight: 800; color: #E2E8F0; line-height: 1; }
+        .ws-halo-cap-min-unit { font-size: 11px; color: #94A3B8; margin-left: 3px; letter-spacing: 1px; font-weight: 600; }
+        .ws-halo-cap-bar {
+          width: 100%;
+          height: 6px;
+          border-radius: 999px;
+          background: rgba(148,163,184,.16);
+          overflow: hidden;
+        }
+        .ws-halo-cap-fill {
+          height: 100%;
+          border-radius: 999px;
+        }
+        .ws-halo-cap-poi {
+          font-size: 11px;
+          color: #CBD5E1;
+          line-height: 1.35;
+          margin-top: 2px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .ws-halo-cap-none { font-size: 11.5px; color: #64748B; font-style: italic; }
+
+        .ws-halo-signal-wrap {
+          display: grid;
+          grid-template-columns: 1fr 120px;
+          gap: 14px;
+          align-items: center;
+        }
+        .ws-halo-signal-bar {
+          height: 12px;
+          border-radius: 999px;
+          background: rgba(148,163,184,.12);
+          overflow: hidden;
+        }
+        .ws-halo-signal-fill { height: 100%; border-radius: 999px; }
+        .ws-halo-signal-nums { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+        .ws-halo-signal-pct { font-size: 22px; font-weight: 800; color: #E2E8F0; line-height: 1; }
+        .ws-halo-signal-band {
+          font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px; font-weight: 700;
+          padding: 2px 8px; border-radius: 999px; border: 1px solid transparent;
+        }
+        .ws-halo-signal-note { font-size: 12px; color: #94A3B8; margin-top: 4px; }
+
+        .ws-halo-rec {
+          display: flex; gap: 10px; align-items: flex-start;
+          padding: 8px 10px;
+          border-radius: 10px;
+          background: rgba(15,23,42,.45);
+          border: 1px solid rgba(148,163,184,.14);
+          margin-bottom: 6px;
+        }
+        .ws-halo-rec-pri {
+          font-size: 9.5px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 1px;
+          padding: 2px 7px;
+          border-radius: 999px;
+          border: 1px solid transparent;
+          flex-shrink: 0;
+          margin-top: 1px;
+        }
+        .ws-halo-rec-txt { font-size: 12.5px; color: #CBD5E1; line-height: 1.45; }
+
+        .ws-halo-night {
+          display: grid;
+          grid-template-columns: 34px 1fr 84px 88px 100px 22px;
+          gap: 8px;
+          align-items: center;
+          padding: 8px 10px;
+          border-radius: 10px;
+          border: 1px solid rgba(148,163,184,.14);
+          margin-bottom: 6px;
+          background: rgba(15,23,42,.35);
+        }
+        .ws-halo-night-idx { font-size: 12px; color: #94A3B8; font-weight: 700; }
+        .ws-halo-night-lbl { font-size: 13px; color: #E2E8F0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ws-halo-night-num { font-size: 16px; font-weight: 800; color: #E2E8F0; text-align: right; }
+        .ws-halo-night-verdict {
+          font-size: 10px; font-weight: 700; text-transform: uppercase;
+          padding: 2px 8px; border-radius: 999px; border: 1px solid transparent;
+          letter-spacing: .8px; text-align: center;
+        }
+        .ws-halo-night-weak { font-size: 11px; color: #CBD5E1; text-align: right; }
+        .ws-halo-night-flag { text-align: center; color: #F87171; font-weight: 800; }
+
+        .ws-halo-shift {
+          display: grid;
+          grid-template-columns: 1fr 90px 90px 90px 96px;
+          gap: 10px;
+          align-items: center;
+          padding: 8px 10px;
+          border-radius: 10px;
+          background: rgba(15,23,42,.40);
+          border: 1px solid rgba(148,163,184,.14);
+          margin-bottom: 6px;
+        }
+        .ws-halo-shift-loc { font-size: 12px; color: #CBD5E1; font-family: ui-monospace, monospace; }
+        .ws-halo-shift-num { font-size: 14px; font-weight: 700; color: #E2E8F0; text-align: right; }
+        .ws-halo-shift-uplift { font-size: 14px; font-weight: 800; color: #5EEAD4; text-align: right; }
+
+        .ws-halo-map-wrap {
+          border: 1px solid rgba(148,163,184,.15);
+          border-radius: 14px;
+          padding: 8px;
+          background: radial-gradient(circle at center, rgba(30,41,59,.75) 0 45%, rgba(15,23,42,.85) 100%);
+          overflow: hidden;
+        }
+        .ws-halo-map svg { display: block; margin: 0 auto; }
+        .ws-halo-map-legend {
+          display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+          font-size: 11px; color: #94A3B8; margin-top: 6px;
+        }
+        .ws-halo-map-legend span { display: inline-flex; align-items: center; gap: 4px; }
+        .ws-halo-map-legend i {
+          width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+        }
+
+        .ws-halo-empty {
+          text-align: center;
+          padding: 42px 20px;
+          border: 1px dashed rgba(148,163,184,.28);
+          border-radius: 14px;
+          color: #94A3B8;
+          background: rgba(15,23,42,.30);
+        }
+        .ws-halo-empty h4 { color: #E2E8F0; margin: 0 0 6px 0; font-size: 16px; font-weight: 700; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.session_state["_halo_css_injected"] = True
+
+
+def _halo_map_svg_with_pois(report, pois_full) -> str:
+    """SVG map — needs the full POI roster since PoiReach doesn't carry lat/lon."""
+    width = 480
+    height = 320
+    max_km = max(report.ring_radius_km) if report.ring_radius_km else 30.0
+    max_km = max(max_km, 1.0)
+    px_per_km = min(width, height) / 2.0 / (max_km + 3.0)
+    cx, cy = width / 2.0, height / 2.0
+    tgt_lat = report.target.lat
+    tgt_lon = report.target.lon
+    from math import cos, radians
+    km_per_deg_lat = 111.32
+    km_per_deg_lon = max(1.0, cos(radians(tgt_lat)) * 111.32)
+
+    parts = []
+    parts.append(f'<svg viewBox="0 0 {width} {height}" width="100%" style="max-width:520px;">')
+
+    # Rings
+    for m, r_km in zip(report.ring_minutes, report.ring_radius_km):
+        r_px = r_km * px_per_km
+        band = "GOLDEN" if m <= 15 else ("EXTENDED" if m <= 45 else "ISOLATED")
+        color = _HALO_BAND_HUES[band][0]
+        parts.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_px:.1f}" '
+            f'fill="none" stroke="{color}" stroke-opacity="0.32" '
+            f'stroke-dasharray="4 4" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{(cy - r_px - 2):.1f}" '
+            f'fill="{color}" font-size="9.5" text-anchor="middle" opacity="0.85">'
+            f'{m} min</text>'
+        )
+
+    # POI dots — plot every help-relevant POI within the outermost ring
+    outer_km = max_km + 2.0
+    # Build a lookup of "who is in the reach table" for band tinting
+    reach_map = {(p.name, p.ptype): p for p in report.poi_reach_table}
+    for row in pois_full or []:
+        try:
+            plat = float(row.get("lat")); plon = float(row.get("lon"))
+        except (TypeError, ValueError):
+            continue
+        ptype = (row.get("ptype") or "").lower()
+        name = str(row.get("name", ""))
+        from halo import _capability_of
+        cap = _capability_of(name, ptype)
+        if cap is None:
+            continue
+        dx_km = (plon - tgt_lon) * km_per_deg_lon
+        dy_km = (plat - tgt_lat) * km_per_deg_lat
+        dist_km = (dx_km * dx_km + dy_km * dy_km) ** 0.5
+        if dist_km > outer_km:
+            continue
+        x = cx + dx_km * px_per_km
+        y = cy - dy_km * px_per_km  # north is up
+        color = _HALO_CAP_HUES.get(cap, "#94A3B8")
+        # Ring around dot indicates band from reach table (if reachable)
+        pr = reach_map.get((name, ptype))
+        band_hue = "#94A3B8"
+        if pr is not None:
+            band_hue = _HALO_BAND_HUES.get(pr.band, ("#94A3B8",))[0]
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="6" fill="none" '
+            f'stroke="{band_hue}" stroke-opacity="0.55" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="{color}"/>'
+        )
+
+    # Target crosshair on top
+    parts.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="7" fill="#E2E8F0" '
+        f'stroke="#0F172A" stroke-width="1.5"/>'
+    )
+    parts.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.5" fill="#0F172A"/>'
+    )
+    parts.append('</svg>')
+
+    legend = (
+        '<div class="ws-halo-map-legend">'
+        f'<span><i style="background:{_HALO_CAP_HUES["trauma"]};"></i>Trauma</span>'
+        f'<span><i style="background:{_HALO_CAP_HUES["primary_care"]};"></i>Primary</span>'
+        f'<span><i style="background:{_HALO_CAP_HUES["law"]};"></i>Police</span>'
+        f'<span><i style="background:{_HALO_CAP_HUES["rescue"]};"></i>Rescue</span>'
+        f'<span><i style="background:{_HALO_CAP_HUES["refuge"]};"></i>Refuge</span>'
+        '</div>'
+    )
+    return f'<div class="ws-halo-map">{"".join(parts)}</div>{legend}'
+
+
+def render_halo_empty(hint: str = "Pick a target location and (optionally) an itinerary, then press **Compose Halo**.") -> None:
+    _halo_inject_css()
+    st.markdown(
+        f"""
+        <div class="ws-halo-empty">
+          <h4>Halo hasn't run for this location yet</h4>
+          <div>{hint}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_halo(report, *, pois_full=None) -> None:
+    """Render the full Halo emergency-response envelope brief."""
+    _halo_inject_css()
+    verdict_acc, verdict_soft, verdict_hard = _HALO_VERDICT_HUES.get(
+        report.verdict, ("#5EEAD4", "rgba(94,234,212,.14)", "rgba(94,234,212,.35)")
+    )
+    signal_acc, signal_soft = _HALO_SIGNAL_HUES.get(
+        report.signal.band, ("#5EEAD4", "rgba(94,234,212,.15)")
+    )
+
+    trauma_env = next((e for e in report.envelopes if e.capability == "trauma"), None)
+    trauma_txt = (
+        f"trauma {trauma_env.nearest_min:.0f}m"
+        if trauma_env and trauma_env.nearest_min < 500 else "no trauma"
+    )
+    tags = (
+        f'<span class="ws-halo-tag" style="color:{verdict_acc};background:{verdict_soft};border-color:{verdict_hard};">'
+        f'{_halo_verdict_glyph(report.verdict)} {_esc(report.verdict)}</span>'
+        f'<span class="ws-halo-tag" style="color:#E2E8F0;background:rgba(148,163,184,.10);border-color:rgba(148,163,184,.22);">'
+        f'{_esc(trauma_txt.upper())}</span>'
+        f'<span class="ws-halo-tag" style="color:{signal_acc};background:{signal_soft};border-color:rgba(148,163,184,.22);">'
+        f'SIGNAL · {report.signal.coverage_pct:.0f}% · {_esc(report.signal.band)}</span>'
+    )
+    st.markdown(
+        f"""
+        <div class="ws-halo-hdr">
+          <div class="ws-halo-hdr-row">
+            <div class="ws-halo-ring" style="--pct:{report.survivability}; --accent:{verdict_acc};">
+              <div class="ws-halo-ring-inner">
+                <div class="ws-halo-ring-num">{report.survivability:.0f}</div>
+                <div class="ws-halo-ring-lbl">Survivability</div>
+              </div>
+            </div>
+            <div class="ws-halo-hdr-body">
+              <div class="ws-halo-hdr-tags">{tags}</div>
+              <div class="ws-halo-headline">{_esc(report.headline)}</div>
+              <div class="ws-halo-meta">
+                Target: <b>{_esc(report.target.label)}</b>
+                · ({report.target.lat:.4f}, {report.target.lon:.4f})
+                · engine: <code>{_esc(report.engine_version)}</code>
+                · id: <code>{_esc(report.halo_id)}</code>
+              </div>
+            </div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    left, right = st.columns([1, 1])
+
+    with left:
+        # Envelope map (rings + POI dots)
+        if pois_full:
+            map_html = _halo_map_svg_with_pois(report, pois_full)
+            st.markdown(
+                f"""
+                <div class="ws-halo-panel">
+                  <div class="ws-halo-panel-title">Reach-time envelope · concentric rings at 15 / 30 / 45 / 60 min</div>
+                  <div class="ws-halo-map-wrap">{map_html}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Signal
+        pct = report.signal.coverage_pct
+        st.markdown(
+            f"""
+            <div class="ws-halo-panel">
+              <div class="ws-halo-panel-title">Signal coverage proxy</div>
+              <div class="ws-halo-signal-wrap">
+                <div>
+                  <div class="ws-halo-signal-bar">
+                    <div class="ws-halo-signal-fill" style="width:{pct:.1f}%;background:{signal_acc};"></div>
+                  </div>
+                  <div class="ws-halo-signal-note">
+                    Nearest arterial anchor: <b>{report.signal.nearest_arterial_km:.1f} km</b>
+                    {' · <b>inside geofence</b>' if report.signal.geofence_hit else ''}
+                    {(f' · recent-incident drag <b>−{report.signal.incident_drag_pct:.0f} pt</b>' if report.signal.incident_drag_pct > 0 else '')}
+                  </div>
+                </div>
+                <div class="ws-halo-signal-nums">
+                  <div class="ws-halo-signal-pct" style="color:{signal_acc};">{pct:.0f}%</div>
+                  <div class="ws-halo-signal-band" style="color:{signal_acc};background:{signal_soft};border-color:{signal_acc};">
+                    {_esc(report.signal.band)}
+                  </div>
+                </div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with right:
+        # Capability grid — 5 tiles
+        tiles = []
+        for e in report.envelopes:
+            band_acc, band_soft, band_hard = _HALO_BAND_HUES.get(
+                e.band, ("#94A3B8", "rgba(148,163,184,.14)", "rgba(148,163,184,.35)")
+            )
+            cap_color = _HALO_CAP_HUES.get(e.capability, "#94A3B8")
+            fill_pct = max(0.0, min(100.0, e.score))
+            if e.nearest_min < 500:
+                min_html = (
+                    f'<div><span class="ws-halo-cap-min">{e.nearest_min:.0f}</span>'
+                    f'<span class="ws-halo-cap-min-unit">MIN</span></div>'
+                )
+                poi_html = f'<div class="ws-halo-cap-poi">{_esc(e.best_poi_name or "—")}</div>'
+            else:
+                min_html = (
+                    '<div><span class="ws-halo-cap-min" style="color:#F87171;">—</span>'
+                    '<span class="ws-halo-cap-min-unit">NONE</span></div>'
+                )
+                poi_html = '<div class="ws-halo-cap-none">No POI of this tier in range</div>'
+            tiles.append(
+                f"""
+                <div class="ws-halo-cap">
+                  <div class="ws-halo-cap-head">
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="ws-halo-cap-dot" style="background:{cap_color};"></span>
+                      <span class="ws-halo-cap-name">{_esc(_HALO_CAP_LABELS.get(e.capability, e.capability))}</span>
+                    </div>
+                    <span class="ws-halo-cap-band" style="color:{band_acc};background:{band_soft};border-color:{band_hard};">
+                      {_esc(e.band)}
+                    </span>
+                  </div>
+                  {min_html}
+                  <div class="ws-halo-cap-bar">
+                    <div class="ws-halo-cap-fill" style="width:{fill_pct:.1f}%;background:{band_acc};"></div>
+                  </div>
+                  {poi_html}
+                </div>
+                """
+            )
+        st.markdown(
+            f"""
+            <div class="ws-halo-panel">
+              <div class="ws-halo-panel-title">Capability envelopes</div>
+              <div class="ws-halo-cap-grid">{"".join(tiles)}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Recommendations
+        if report.recommendations:
+            rec_rows = []
+            for r in report.recommendations:
+                pri_hue = _HALO_PRIORITY_HUES.get(r.priority, "#94A3B8")
+                rec_rows.append(
+                    f"""
+                    <div class="ws-halo-rec">
+                      <div class="ws-halo-rec-pri" style="color:{pri_hue};background:rgba(148,163,184,.10);border-color:{pri_hue};">
+                        {_esc(r.priority)}
+                      </div>
+                      <div class="ws-halo-rec-txt">{_esc(r.text)}</div>
+                    </div>
+                    """
+                )
+            st.markdown(
+                f"""
+                <div class="ws-halo-panel">
+                  <div class="ws-halo-panel-title">Recommendations</div>
+                  {"".join(rec_rows)}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    # Itinerary strip — full width below
+    if report.itinerary_nights:
+        night_rows = []
+        for n in report.itinerary_nights:
+            v_acc, v_soft, v_hard = _HALO_VERDICT_HUES.get(
+                n.verdict, ("#94A3B8", "rgba(148,163,184,.14)", "rgba(148,163,184,.35)")
+            )
+            flag_html = "⚑" if n.is_weakest else ""
+            night_rows.append(
+                f"""
+                <div class="ws-halo-night" style="{'border-color:' + _HALO_VERDICT_HUES['CRITICAL'][0] + ';' if n.is_weakest else ''}">
+                  <div class="ws-halo-night-idx">D{n.day_index}</div>
+                  <div class="ws-halo-night-lbl">{_esc(n.label)}</div>
+                  <div class="ws-halo-night-num">{n.survivability:.0f}</div>
+                  <div class="ws-halo-night-verdict" style="color:{v_acc};background:{v_soft};border-color:{v_hard};">
+                    {_esc(n.verdict)}
+                  </div>
+                  <div class="ws-halo-night-weak">
+                    {_esc(_HALO_CAP_LABELS.get(n.weakest_capability, n.weakest_capability))}
+                    · <b>{n.weakest_min:.0f}m</b>
+                  </div>
+                  <div class="ws-halo-night-flag">{flag_html}</div>
+                </div>
+                """
+            )
+        st.markdown(
+            f"""
+            <div class="ws-halo-panel">
+              <div class="ws-halo-panel-title">Itinerary — per-night survivability (⚑ marks weakest)</div>
+              {"".join(night_rows)}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # Shift candidates
+    if report.shift_candidates:
+        shift_rows = []
+        for c in report.shift_candidates:
+            shift_rows.append(
+                f"""
+                <div class="ws-halo-shift">
+                  <div class="ws-halo-shift-loc">({c.lat:.4f}, {c.lon:.4f}) · {c.offset_km:.1f} km away</div>
+                  <div class="ws-halo-shift-num">{c.survivability:.0f}</div>
+                  <div class="ws-halo-shift-uplift">+{c.uplift:.1f}</div>
+                  <div class="ws-halo-shift-num" style="color:{_HALO_CAP_HUES['trauma']};">
+                    {c.trauma_reach_min:.0f}m
+                  </div>
+                  <div style="font-size:10.5px;color:#94A3B8;text-align:right;letter-spacing:.5px;">
+                    TRAUMA REACH
+                  </div>
+                </div>
+                """
+            )
+        st.markdown(
+            f"""
+            <div class="ws-halo-panel">
+              <div class="ws-halo-panel-title">Nearby stay-shift candidates (± 2 km grid, kept if survivability uplift ≥ {4.0:.0f} pt)</div>
+              <div class="ws-halo-shift" style="border-bottom:1px solid rgba(148,163,184,.22); font-size:10px; color:#94A3B8; text-transform:uppercase; letter-spacing:1px; background:transparent; border-radius:0; padding-bottom:4px; margin-bottom:6px;">
+                <div>Alternate location</div>
+                <div style="text-align:right;">Survivability</div>
+                <div style="text-align:right;">Uplift</div>
+                <div style="text-align:right;">Trauma</div>
+                <div></div>
+              </div>
+              {"".join(shift_rows)}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # Summary lines
+    if report.summary_lines:
+        bullets = "".join(
+            f'<li style="margin-bottom:4px;color:#CBD5E1;font-size:13px;">{s}</li>'
+            for s in report.summary_lines
+        )
+        st.markdown(
+            f"""
+            <div class="ws-halo-panel">
+              <div class="ws-halo-panel-title">At-a-glance</div>
+              <ul style="margin:0;padding-left:20px;">{bullets}</ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
