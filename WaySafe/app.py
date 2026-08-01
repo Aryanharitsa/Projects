@@ -36,6 +36,7 @@ from theme import (
     render_prism, render_prism_empty,
     render_odyssey, render_odyssey_empty,
     render_almanac, render_almanac_empty,
+    render_halo, render_halo_empty,
 )
 import companion as cp
 import itinerary as itn
@@ -345,7 +346,7 @@ if role == "Tourist App":
         "Pulse", "Beacon", "Map", "Plan Route", "Itinerary", "Live Trip", "Forecast",
         "Advisory", "Compass", "StaySafe", "Sentinel", "Refuge", "Tempo",
         "Report Hazard", "Alerts", "SOS", "Trip Log", "Echo", "Prism", "Odyssey",
-        "Nomad", "Convoy", "Ledger", "Almanac",
+        "Nomad", "Convoy", "Ledger", "Almanac", "Halo",
     ]
     tabs = st.tabs(tab_labels)
 
@@ -4270,6 +4271,165 @@ if role == "Tourist App":
                 st.code(alm.to_json(report, indent=2), language="json")
         else:
             render_almanac_empty()
+
+    # ---------------- Halo — Emergency Response Envelope (Day 101)
+    # The golden-hour question: if the worst happens right here right now,
+    # how quickly can help reach me — and can I survive that wait?
+    # Composes the same POI + incident + geofence data every other WaySafe
+    # surface already uses; adds *zero* new deps.
+    with tabs[24]:
+        import halo
+
+        st.subheader("Halo — Emergency Response Envelope")
+        st.caption(
+            "For any target location — a stay, a corridor waypoint, or your "
+            "current position — Halo scores five capability envelopes (trauma "
+            "hospital · primary care · law · rescue · refuge), overlays a "
+            "cellular-signal proxy, and produces a 0-100 **Survivability Index** "
+            "with concrete recommendations for every isolated envelope. Optional: "
+            "compose against a multi-night itinerary and Halo flags the "
+            "*weakest night* the trip organiser should worry about first."
+        )
+
+        with st.expander("Target location & itinerary", expanded=True):
+            colA, colB = st.columns([2, 1])
+            with colA:
+                halo_presets = {
+                    "Current location": (float(my["lat"]), float(my["lon"])),
+                    "Interior forest homestay (isolated)": (15.4200, 74.0400),
+                    "Aguada cliff cottage": (15.4920, 73.7822),
+                    "Baga beach hotel": (15.5540, 73.7550),
+                    "Panjim heritage stay (urban)": (15.4970, 73.8280),
+                    "Palolem south beach": (15.0100, 74.0230),
+                }
+                halo_preset = st.selectbox(
+                    "Target preset",
+                    list(halo_presets.keys()),
+                    index=1,
+                    key="halo_preset",
+                )
+                halo_base_lat, halo_base_lon = halo_presets[halo_preset]
+                hL, hO = st.columns(2)
+                with hL:
+                    halo_lat = st.number_input(
+                        "Latitude", value=float(halo_base_lat),
+                        format="%.4f", step=0.001, key="halo_lat",
+                    )
+                with hO:
+                    halo_lon = st.number_input(
+                        "Longitude", value=float(halo_base_lon),
+                        format="%.4f", step=0.001, key="halo_lon",
+                    )
+                halo_label = st.text_input(
+                    "Target label", value=halo_preset.split(" (")[0],
+                    key="halo_label",
+                )
+            with colB:
+                use_itinerary = st.checkbox(
+                    "Compose against a multi-night itinerary",
+                    value=True, key="halo_use_itin",
+                    help=(
+                        "If checked, Halo scores every night of the itinerary "
+                        "on the same physics and flags the weakest one. Uncheck "
+                        "for a single-point envelope only."
+                    ),
+                )
+                compose_halo_now = st.button(
+                    "Compose Halo", type="primary",
+                    use_container_width=True, key="halo_compose",
+                )
+
+            if use_itinerary:
+                st.caption(
+                    "Edit the trip stops below. Halo re-runs the full physics per "
+                    "night — the ⚑ marker on the itinerary strip flags the weakest."
+                )
+                if "halo_itinerary" not in st.session_state:
+                    st.session_state["halo_itinerary"] = [
+                        {"label": "Night 1 · Interior homestay", "lat": 15.4200, "lon": 74.0400},
+                        {"label": "Night 2 · Baga beach hotel", "lat": 15.5540, "lon": 73.7550},
+                        {"label": "Night 3 · Panjim heritage stay", "lat": 15.4970, "lon": 73.8280},
+                    ]
+                itin_edited = st.data_editor(
+                    pd.DataFrame(st.session_state["halo_itinerary"]),
+                    key="halo_itin_editor",
+                    use_container_width=True, num_rows="dynamic",
+                    column_config={
+                        "label": st.column_config.TextColumn("label", width="large"),
+                        "lat": st.column_config.NumberColumn("lat", format="%.4f"),
+                        "lon": st.column_config.NumberColumn("lon", format="%.4f"),
+                    },
+                )
+                # Persist edits eagerly so a Recompose picks them up
+                st.session_state["halo_itinerary"] = itin_edited.to_dict("records")
+
+        if compose_halo_now or st.session_state.get("halo_last_report") is not None:
+            if compose_halo_now:
+                target = halo.Location(
+                    label=str(halo_label) or "Target",
+                    lat=float(halo_lat), lon=float(halo_lon),
+                )
+                itin_arg = st.session_state.get("halo_itinerary", []) if use_itinerary else None
+                # Filter out rows missing coords
+                itin_clean = []
+                for row in (itin_arg or []):
+                    try:
+                        la = float(row["lat"]); lo = float(row["lon"])
+                        if la == la and lo == lo:  # not NaN
+                            itin_clean.append({
+                                "label": str(row.get("label", "Stop")),
+                                "lat": la, "lon": lo,
+                            })
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                with st.spinner("Running the five capability sweeps…"):
+                    halo_report = halo.compose_halo_report(
+                        target=target,
+                        pois=poi_df.to_dict("records") if not poi_df.empty else [],
+                        incidents=inc_df.to_dict("records") if not inc_df.empty else [],
+                        geofences=GEOFENCES,
+                        itinerary=itin_clean,
+                    )
+                st.session_state["halo_last_report"] = halo_report
+
+            halo_report = st.session_state["halo_last_report"]
+
+            render_halo(
+                halo_report,
+                pois_full=poi_df.to_dict("records") if not poi_df.empty else [],
+            )
+
+            # --- Export
+            st.markdown("---")
+            ex_h1, ex_h2, ex_h3 = st.columns([1, 1, 1])
+            with ex_h1:
+                st.download_button(
+                    "Download JSON (waysafe.halo.v1)",
+                    data=halo.to_json(halo_report),
+                    file_name="waysafe_halo.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+            with ex_h2:
+                st.download_button(
+                    "Download Markdown safety brief",
+                    data=halo.to_markdown(halo_report),
+                    file_name="waysafe_halo.md",
+                    mime="text/markdown",
+                    use_container_width=True,
+                )
+            with ex_h3:
+                if st.button("Clear Halo", use_container_width=True, key="halo_clear"):
+                    st.session_state.pop("halo_last_report", None)
+                    st.rerun()
+
+            t_halo_md, t_halo_json = st.tabs(["Markdown preview", "JSON preview"])
+            with t_halo_md:
+                st.markdown(halo.to_markdown(halo_report))
+            with t_halo_json:
+                st.code(halo.to_json(halo_report, indent=2), language="json")
+        else:
+            render_halo_empty()
 
 elif role == "Authority Dashboard":
     st.title("Authority Dashboard")

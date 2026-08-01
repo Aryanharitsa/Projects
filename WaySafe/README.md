@@ -2027,6 +2027,157 @@ A degraded run (0 incidents in radius) returns a neutral 50 SII with
 
 ---
 
+## 🛟 Halo — Emergency Response Envelope (Day 101)
+
+Every prior WaySafe surface answers *"is this place safe?"*, *"when
+should I go?"*, or *"which route?"*.  **None** of them answer the
+question that matters most the moment things actually go wrong — the
+*golden-hour* question:
+
+> If the worst happens right here right now — a fall, a heart attack, an
+> accident, a hostile encounter — how quickly can help reach me, and can
+> I survive that wait?
+
+Refuge (Day 78) picks the nearest safe *place* to run to.  Halo answers
+the *inverse*: **how fast can *help* reach *me* where I already am — and,
+for each kind of help (trauma-ready hospital, primary care, police,
+rescue, non-medical refuge), am I inside the golden hour, the extended
+window, or the isolated zone?**
+
+Halo is the surface every traveller quietly wants the moment they book a
+cliff-side cottage or an interior forest homestay.
+
+### What it produces
+
+For a single target point (or a whole multi-night itinerary) the engine
+composes a `HaloReport` (envelope `waysafe.halo.v1`) with:
+
+1. **Survivability Index** — one 0-100 number, the weighted composite:
+
+   ```
+   0.35·trauma + 0.18·primary + 0.15·law + 0.10·rescue +
+   0.07·refuge + 0.15·signal
+   ```
+
+2. **Verdict** — `RESILIENT ≥82 · GUARDED ≥65 · EXPOSED ≥45 · CRITICAL <45`.
+3. **Five capability envelopes** — for each of `trauma`, `primary_care`,
+   `law`, `rescue`, `refuge`: the best-in-tier POI, its response reach
+   in minutes, and a band pill (`GOLDEN <15m · EXTENDED <45m ·
+   ISOLATED <90m · CRITICAL ≥90m`).
+4. **Signal proxy** — synthetic cellular-coverage estimate `0-100%`
+   with a `STRONG / MODERATE / WEAK / CRITICAL` band.
+5. **Recommendations** — every weak envelope produces an actionable
+   line (`carry a satellite messenger`, `pre-brief the nearest trauma
+   centre`, `move the stay 2.8 km inland → trauma reach drops from 52
+   min to 22 min`).
+6. **Nearby shift candidates** — a ± 2 km grid search, kept if the
+   alternate lifts survivability by ≥ 4 pt.
+7. **Itinerary composition** — per-night envelope + a **weakest-night
+   flag** (⚑) so the trip organiser knows which leg to fix first.
+
+### Physics — where the numbers come from
+
+* **Capability tiering.**  Every POI row is classified by `ptype` +
+  name heuristics:
+
+  | Capability     | ptype                          | Name upgrade                                          |
+  |---             |---                             |---                                                    |
+  | `trauma`       | `hospital` + trauma name marker | `medical college`, `manipal`, `trauma`, `tertiary`, `district hospital` |
+  | `primary_care` | `hospital`, `clinic`           | *(demoted: any name with `sub-district`)*             |
+  | `law`          | `police`                       |                                                       |
+  | `rescue`       | `fire`, `coast_guard`          |                                                       |
+  | `refuge`       | `tourist_help_desk`, `allnight_store`, `petrol_24h` |                                    |
+
+* **Reach-time model.** `haversine_km × detour_factor / speed`.
+
+  | Corridor    | Detour | Speed (base) | Speed (response, ×1.30) |
+  |---          |---:    |---:          |---:                     |
+  | Arterial    | 1.20×  | 45 km/h      | 58.5 km/h               |
+  | Coastal     | 1.35×  | 32 km/h      | 41.6 km/h               |
+  | Interior    | 1.55×  | 28 km/h      | 36.4 km/h               |
+  | Urban       | 1.20×  | 22 km/h      | 28.6 km/h               |
+
+  Corridor is classified from lat/lon: interior if `lon ≥ 73.95°`, urban
+  if the trip is ≤ 3 km inside the Panjim/Calangute belt, coastal below
+  `lon 73.80°`, arterial otherwise.  Response reach uses the ×1.30
+  multiplier (siren / right-of-way); self-recovery uses base speed.
+
+* **Corridor penalty.**  Up to +12 min for recent incidents within 1.5
+  km of the great-circle midpoint (severity × recency × verified-bump)
+  plus a flat +5 min if the midpoint sits inside a geofenced risk zone.
+  A nearby landslide really does slow the ambulance — Halo prices that.
+
+* **Signal proxy.** `exp(−nearest_arterial_km / 2.5)`, degraded 25 % if
+  the target sits inside a geofence, dragged down by up to 25 pt by
+  recent incidents within 1 km.  Bands: `STRONG ≥75 · MODERATE ≥55 ·
+  WEAK ≥35 · CRITICAL <35`.  Real deployment: swap this for a coverage
+  API — the *shape* is what the physics is honest about.
+
+* **Determinism.** `halo_id = "halo-" + sha256(target || itinerary ||
+  generated_date).hex[:16]` — same inputs, byte-identical report.
+
+### Frontend
+
+New **Halo** tab (position 25 in the Tourist App tab strip, right after
+Almanac).  Header hero centred on a 130-px conic survivability ring
+tinted by verdict (emerald → teal → amber → rose across
+`RESILIENT / GUARDED / EXPOSED / CRITICAL`).  Two-column body:
+
+* **Left column** — an SVG **reach-time envelope map**: concentric
+  dashed rings at 15 / 30 / 45 / 60 minutes centred on the target, with
+  every help-POI in the outer ring plotted as a colour-tinted dot
+  (trauma red · primary orange · law blue · rescue violet · refuge
+  teal), with a thin band-tinted ring around each dot indicating its
+  own reach band.  Below the map: a **signal panel** with a coverage-%
+  bar, the arterial-anchor distance, geofence / incident drag notes,
+  and a band pill.
+* **Right column** — the **capability grid**: five tiles (one per
+  capability), each with a coloured dot, band pill, the nearest reach
+  in minutes, a horizontal fill bar showing the per-capability score,
+  and the best-POI name.  Below: the **recommendations** panel with a
+  priority pill (`critical / high / medium / low`) on every line.
+
+Below both columns: the **itinerary strip** — one row per night with
+survivability, verdict pill, weakest-capability + minutes, and a red ⚑
+next to the weakest night.  Then **shift candidates** — the top-3
+alternates from the ± 2 km grid search, each showing lat/lon, offset
+km, resulting survivability, uplift, and trauma reach.  Finally an
+**at-a-glance** bullet list of the auto-composed headline lines.
+
+Export row: JSON (`waysafe.halo.v1`), Markdown safety brief,
+Clear-Halo.  Preview tabs mirror the download bytes.
+
+### Standalone run
+
+```bash
+python3 halo.py
+```
+
+… produces the checked-in demo brief.  A single target at the interior
+forest homestay (15.4200, 74.0400) with a 3-night itinerary scores:
+
+```
+Interior forest homestay: survivability 45/100 · CRITICAL
+Dominant drag: trauma-ready hospital at 25 min (extended).
+Nearest capabilities:
+  · trauma        Goa Medical College (GMC) Bambolim   25 min  EXTENDED
+  · primary       Sub-District Hospital Ponda          10 min  GOLDEN
+  · law           Ponda Police Station                 10 min  GOLDEN
+  · rescue        Panaji Fire Station                  30 min  EXTENDED
+  · refuge        GTDC Tourist Help Booth Dabolim      28 min  EXTENDED
+Signal proxy: 20% (critical)
+Recommendation: satcom fallback + shift stay 2.8 km NW
+                → survivability +14.5 pt (trauma reach 24 min)
+Weakest itinerary night: Day 1 · Interior homestay
+```
+
+The same three-night itinerary shows Night 2 (Baga hotel) at
+survivability 66 (guarded) and Night 3 (Panjim heritage stay) at 92
+(resilient) — the visualisation makes the trade-off legible before the
+trip is booked.
+
+---
+
 ## 📍 Roadmap
 
 - [x] Real safety intelligence engine + heatmap + dark UI (round 1)
@@ -2038,6 +2189,7 @@ A degraded run (0 incidents in radius) returns a neutral 50 SII with
 - [x] **Travel Advisory — single-page pre-trip brief** (fusion engine + PDF / JSON / markdown, Day 31)
 - [x] **Compass — multi-destination safety showdown** (depart-time ranking + heat-mapped matrix, Day 36)
 - [x] **Almanac — seasonal departure advisor** (day-of-year density + seasonal calendar + ±30-day shift search, Day 96)
+- [x] **Halo — emergency response envelope** (five-capability golden-hour scoring + signal proxy + shift-candidate search + itinerary composition, Day 101)
 - [ ] Real-time push (web-sockets) instead of file-tail simulation
 - [ ] Mobile-first PWA shell with native geolocation feed
 - [ ] Live traffic / road-closure overlay (HERE or Mapbox)
