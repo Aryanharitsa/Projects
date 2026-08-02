@@ -6,12 +6,17 @@ mode), composes multi-day trips through the **Odyssey** composer, reflows the
 remaining days of a live trip through the **Nomad** engine the moment signals
 shift, socialises every reflow across a **`Convoy`** of members with their own
 risk-tolerance / curfew / mobility / medical stacks, closes the equity loop
-across the arc of the trip through the **`Ledger`** engine, and — new in
-Round-21 — answers the *weeks-before-departure* question every other surface
-had left implicit through the **`Almanac`** engine: **which week** to actually
-go, scored against the corridor's own historical density and the seasonal
-calendar that shapes it, with a ±30-day shift recommendation whenever one
-materially improves on the plan.  Convoy protects against a single crushing move; Ledger tracks the
+across the arc of the trip through the **`Ledger`** engine, answers the
+*weeks-before-departure* question every other surface had left implicit through
+the **`Almanac`** engine: **which week** to actually go, scored against the
+corridor's own historical density and the seasonal calendar that shapes it,
+with a ±30-day shift recommendation whenever one materially improves on the
+plan, and — new in Round-22 — closes the loop on the *other* weeks-before
+question through the **`Vantage`** engine: **which corridor** for the chosen
+week, scored head-to-head across N candidate destinations on five composable
+dimensions (seasonal fit · baseline safety · cluster calm · refuge density ·
+predictability), collapsed to a verdict with honest per-runner-up trade-off
+narratives so nobody has to defend the pick by hand.  Convoy protects against a single crushing move; Ledger tracks the
 cumulative compromise-debt so the same member doesn't quietly absorb every
 negative-uplift day of a 7-day trip.  A vulnerability-amplified,
 recency-decayed running tally per member, a Gini coefficient of the
@@ -28,7 +33,44 @@ no LLM dependency). Runs on a laptop, ships in a single `streamlit run`.
 
 ## ✨ Headline features
 
-- **🆕 Almanac — Seasonal Departure Advisor** *(Day 96)* — the first
+- **🆕 Vantage — Multi-Destination Head-to-Head Advisor** *(Day 101)* — the
+  sibling to Almanac.  Almanac picks the **week**; every other engine
+  scores **one corridor at a time**.  Vantage picks the **corridor for
+  the chosen week** across a field of 2–6 candidates, on five
+  composable dimensions each rescaled to 0..100:
+
+    * `seasonal_fit`  — Almanac SII flipped so quieter wins.
+    * `baseline_safety` — a fresh `safety.compute_safety` call at a
+      *normalised* UTC daytime midpoint so nobody wins or loses on
+      time-of-day quirks.
+    * `cluster_calm` — inverse of Sentinel cluster pressure inside the
+      corridor (Critical=1.0, Emerging=0.7, Steady=0.4, Cooling=0.15,
+      each cluster subtracts a fixed unit from the calm score).
+    * `refuge_density` — weighted count of help-POIs inside the
+      corridor (hospital=1.0 > police=0.85 > fire=0.60 > clinic=0.55
+      > tourist-help=0.30), saturated at 5 tier-1 equivalents so 8
+      help desks doesn't eclipse 4 hospitals.
+    * `predictability` — dominance share of the top incident category
+      inside the corridor (+ a light Shannon tail so a 60/40 corridor
+      beats a 60/20/20 corridor with the same top share).
+
+  Weights renormalise to sum 1.0 and are user-overrideable at every
+  call — the surface exposes five sliders so a tour lead who cares
+  more about refuge access can dial that up and re-rank the field
+  instantly.  Verdict ladder: `STRONG_WINNER` (margin ≥ 10),
+  `SLIGHT_LEAD` (3–10), `TOO_CLOSE_TO_CALL` (< 3).  Per-runner-up
+  trade-off narratives name the top-2 dimensions where the runner-up
+  beats the winner so the trade is never buried (*"Aguada Cliff loses
+  overall by 6, but wins on refuge density (85 vs 55) and
+  predictability (78 vs 62)"*).  Global confidence = min over
+  per-candidate confidences.  Lives at `tabs[24]`, immediately after
+  Almanac.  Deterministic to the byte (`vantage_id = "van-" + hex(sha256(
+  candidates + window + weights + generated_date))`), full JSON /
+  Markdown export under `waysafe.vantage.v1`.  See the
+  [Vantage section below](#-vantage--multi-destination-head-to-head-advisor-day-101)
+  for the physics walk-through.
+
+- **Almanac — Seasonal Departure Advisor** *(Day 96)* — the first
   WaySafe surface that answers the question a trip-planner asks *weeks*
   before departure: **which week** to go, not which route or which
   departure minute.  Almanac takes the destination, the planned start
@@ -2027,6 +2069,210 @@ A degraded run (0 incidents in radius) returns a neutral 50 SII with
 
 ---
 
+## 🎯 Vantage — Multi-Destination Head-to-Head Advisor (Day 101)
+
+Almanac (Day 96) answered *which week* to go: given a corridor and a
+planned window, is this a quiet week or a seasonal peak, and would a
+±30-day shift materially help.  Every other WaySafe surface — safety,
+sentinel, refuge, tempo, forecast, odyssey, nomad, convoy, ledger —
+prices **one** corridor at a time.
+
+The mirror question a trip-planner asks *in the same conversation*
+Almanac answers, and that nothing else in WaySafe touches, is:
+
+> "OK, we're keeping late-May. But for those 4 nights, should we go to
+> **Baga**, or to **Aguada Cliff**, or to **Panjim Old Quarter**?
+> Which is the safer bet for **our** group?"
+
+That is a *head-to-head* question, not a single-point one — and it is
+where the leverage lives.  Almanac picks the week.  **Vantage picks
+the corridor for that week.**
+
+### What Vantage does
+
+Vantage lives in `vantage.py` (~640 LOC, pure stdlib, zero new deps,
+deterministic — same `(candidates, window, incidents, weights,
+generated_date)` bytes always yield the same `VantageReport` bytes).
+It takes N candidate destinations (2..6), a planned window (start-date
++ days), the app's incident + POI + geofence data, and produces a
+`VantageReport` with:
+
+1. **Per-candidate SubScores across five dimensions** — every
+   candidate is scored 0..100 on:
+
+   | dimension          | default weight | what it measures |
+   |--------------------|---------------:|------------------|
+   | `seasonal_fit`     | 0.30           | Almanac SII flipped so quieter wins (SII 20 → fit 80). |
+   | `baseline_safety`  | 0.25           | `safety.compute_safety` at a normalised 14:00 UTC clock. |
+   | `cluster_calm`     | 0.20           | 100 − 15 × Σ(status_weight of each Sentinel cluster inside the corridor). |
+   | `refuge_density`   | 0.15           | Weighted help-POI count in the corridor, saturated at 5 units. |
+   | `predictability`   | 0.10           | Top-category dominance share (+ a Shannon-tail tie-breaker). |
+
+   Every dimension carries a plain-English `detail` sentence and a
+   `fallback` flag that flips true when the dimension had to punt to
+   a neutral 50 (e.g., fewer than 3 corridor incidents for
+   predictability).
+
+2. **OverallScore** = Σ (weight × sub_score).  Weights renormalise to
+   sum 1.0, so a caller passing only two overrides still gets a valid
+   distribution back.  A `TOO_CLOSE_TO_CALL` verdict on the default
+   weights invites the user to move the sliders — the sliders on the
+   surface don't just re-rank the field, they change **which
+   dimensions actually decide**.
+
+3. **Per-dimension ranking** — every candidate ranked 1..N by every
+   sub-score, exposed as the `rank_by_dim` mapping and rendered as
+   the "who wins on what" chip row.  The overall winner might rank
+   #3 on refuge density; the reader deserves to see that.
+
+4. **Winner + runner-up with margin & verdict** — three-way ladder:
+
+   * `STRONG_WINNER` — margin ≥ 10 → book it.
+   * `SLIGHT_LEAD` — 3 ≤ margin < 10 → lean toward it, watch the
+     runner-up's dimensions.
+   * `TOO_CLOSE_TO_CALL` — margin < 3 → recompute with your own
+     weights or add more candidates.
+
+5. **Trade-off narratives** — for every non-winner, one honest
+   sentence naming the top-2 dimensions where **it** beats the
+   winner:
+
+   > *"Aguada Cliff loses overall by 6.2, but wins on refuge density
+   > (85 vs 55) and predictability (78 vs 62)."*
+
+   Nothing wags the tail harder than a real trade-off surfaced
+   instead of buried inside the composite.
+
+6. **Confidence per candidate** — LOW / MEDIUM / HIGH — inherited
+   from Almanac's `effective_sample_size` and floored by fallback
+   dimensions (`≥ 2 fallbacks → LOW`, `1 fallback → floor MEDIUM`).
+
+7. **Global confidence** — the *min* over per-candidate confidences,
+   because a head-to-head is only as good as its weakest input.
+
+### Physics in one page
+
+For each candidate destination `c`:
+
+```
+alm_report  = alm.compose_almanac_report(c, window, incidents)
+seasonal_fit = clip(50 − 1.0 × (alm_report.planned_sii − 50), 0..100)
+
+now14       = normalised UTC midpoint at 14:00
+baseline    = safety.compute_safety(c, incidents, geofences, pois, now14).score
+
+weighted_R  = Σ over POIs in corridor of {hospital 1.0, police 0.85,
+              fire 0.60, clinic 0.55, tourist_help 0.30}
+refuge_dens = min(weighted_R, 5) / 5 × 100
+
+clusters, _ = sn.cluster_incidents(all_incidents, now14)
+pressure    = Σ over clusters whose centre is inside corridor of
+              {Critical 1.0, Emerging 0.7, Steady 0.4, Cooling 0.15}
+cluster_cal = clip(100 − 15 × pressure, 0..100)
+
+top_share   = max(counts.values) / total  # counts over corridor incidents
+predict     = clip(100 × top_share + 10 × (1 − H/ln 5) − 10 × (1 − top_share), 0..100)
+
+overall     = 0.30 × seasonal_fit + 0.25 × baseline + 0.20 × cluster_cal
+            + 0.15 × refuge_dens  + 0.10 × predict
+```
+
+Then across the field: rank by `overall_score`, compute
+`margin = winner − runner_up`, verdict-ladder into one of three
+buckets, and generate the per-runner-up trade-off sentences from the
+per-dimension delta table.
+
+### Determinism guarantees
+
+* `vantage_id = "van-" + sha256(candidates + window + weights +
+  generated_date)[:14]` — two runs on the same day with the same
+  inputs return the same id.
+* All floats in the JSON envelope are rounded to 2 dp so diffs are
+  clean between runs.
+* Candidates are de-duplicated by `(lat, lon)` at 4 dp precision
+  before compute — accidental doubles don't skew the ranking.
+* Weights are validated (non-negative, positive sum) and
+  renormalised — a caller passing `{"seasonal_fit": 2}` gets a
+  full 5-dim distribution back.
+
+### Envelope (`waysafe.vantage.v1`)
+
+Round-trip surface exposed by `vantage.py`:
+
+* `compose_vantage_report(candidates, planned_start, days, *,
+  incidents, pois, geofences=None, weights=None, seasonal_calendar,
+  include_pending=True, now=None) → VantageReport`
+* `to_dict(report) → dict`
+* `to_json(report, *, indent=None) → str`
+* `to_markdown(report) → str`
+
+The Markdown export is a full tour-lead brief with a weights table, a
+ranking matrix, the trade-off list, at-a-glance notes, and a
+per-candidate dimension detail block.
+
+### CLI smoke-check
+
+```
+python -m vantage           # prints the markdown for the demo
+python -m vantage --json    # prints the JSON envelope
+```
+
+### UI surface
+
+New **Vantage** tab (position 25, right after Almanac) in the Tourist
+role.  Layout:
+
+1. **Candidate field & planned window** — enable/disable up to six
+   pre-seeded corridors (Baga, Aguada Cliff, Panjim, Palolem,
+   Arambol, plus the traveller's current location).  Every row is a
+   one-line editor (label / lat / lon / km / on).
+2. **Dimension weights** — five sliders that renormalise to 1.  Move
+   any of them and the composite re-ranks.
+3. **Compose Vantage** — big primary button.  Requires at least two
+   enabled candidates.
+4. **Winner card** — big score, verdict chip, confidence chip, field
+   size, and the deterministic `vantage_id`.
+5. **Head-to-head grid** — one card per candidate, tinted by rank,
+   with the five sub-score bars (each bar coloured by dimension and
+   annotated with the candidate's rank on that dimension).
+6. **Who wins on what** — per-dimension ranking chips, one row per
+   dimension, ordered left-to-right by that dimension's score.
+7. **Honest trade-offs** — the per-runner-up sentence list.
+8. **At-a-glance** — the summary bullet list (verdict, field
+   summary, winner's biggest contributor, sub-40 watch-outs).
+9. **Export** — JSON (`waysafe.vantage.v1`) / Markdown / Clear.
+
+### Sample verdict
+
+Running Vantage against the checked-in `data/incidents.csv` for the
+default field of {Baga · Aguada Cliff · Panjim Old Quarter} over a
+4-day window starting `2026-05-24` at default weights lands at:
+
+```
+Verdict = SLIGHT_LEAD · global confidence = LOW · margin = 3.3
+Winner  = Panjim Old Quarter  · overall 86.8
+  · seasonal fit 93 · baseline 100 · cluster calm 98
+  · refuge density 49 · predictability 69
+Runner  = Baga Corridor       · overall 83.4
+  · seasonal fit 95 (beats winner!) · baseline 100 · cluster calm 98
+  · refuge density 23 · predictability 69
+Trade-off: "Baga Corridor loses overall by 3.3, but wins on
+             seasonal fit (95 vs 93)."
+```
+
+Which is exactly the honest read — the field is close, Baga is
+seasonally *slightly* quieter but Panjim's refuge stack (a hospital
++ a police station + a fire station inside the corridor) is the
+decisive dimension.  Move the "refuge density" slider down and Baga
+wins; move it up and Panjim's lead widens.
+
+A degraded run (only one enabled candidate, or a corridor with 0
+supporting incidents) either raises a friendly error at the surface
+or ships with `confidence = LOW` and neutral sub-scores — no crash,
+no divide-by-zero.
+
+---
+
 ## 📍 Roadmap
 
 - [x] Real safety intelligence engine + heatmap + dark UI (round 1)
@@ -2038,6 +2284,7 @@ A degraded run (0 incidents in radius) returns a neutral 50 SII with
 - [x] **Travel Advisory — single-page pre-trip brief** (fusion engine + PDF / JSON / markdown, Day 31)
 - [x] **Compass — multi-destination safety showdown** (depart-time ranking + heat-mapped matrix, Day 36)
 - [x] **Almanac — seasonal departure advisor** (day-of-year density + seasonal calendar + ±30-day shift search, Day 96)
+- [x] **Vantage — multi-destination head-to-head advisor** (5-dim composite with adjustable weights, verdict ladder, honest trade-off narratives, Day 101)
 - [ ] Real-time push (web-sockets) instead of file-tail simulation
 - [ ] Mobile-first PWA shell with native geolocation feed
 - [ ] Live traffic / road-closure overlay (HERE or Mapbox)

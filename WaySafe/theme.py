@@ -7760,3 +7760,366 @@ def render_almanac(report) -> None:
             """,
             unsafe_allow_html=True,
         )
+
+
+# ============================================================================
+# Vantage — Multi-Destination Head-to-Head Advisor (Day 101)
+# ----------------------------------------------------------------------------
+# Vantage's UI needs to answer "which of these N corridors should we book?" in
+# a way a tour lead can defend to their group in under 30 seconds. The layout:
+#   1. Winner hero card — big label, verdict, margin, global confidence.
+#   2. Head-to-head grid — one card per candidate, tinted by rank, with the
+#      five sub-scores as coloured bars.
+#   3. Per-dimension ranking chips — who wins on what.
+#   4. Trade-off narratives — the honest paragraph for every runner-up.
+#   5. At-a-glance summary lines.
+
+_VNT_VERDICT_HUE: dict[str, str] = {
+    "STRONG_WINNER":     "#22C55E",
+    "SLIGHT_LEAD":       "#F59E0B",
+    "TOO_CLOSE_TO_CALL": "#94A3B8",
+}
+
+_VNT_DIM_HUE: dict[str, str] = {
+    "seasonal_fit":    "#5EEAD4",
+    "baseline_safety": "#60A5FA",
+    "cluster_calm":    "#C4B5FD",
+    "refuge_density":  "#FBBF24",
+    "predictability":  "#F472B6",
+}
+
+_VNT_DIM_LABEL: dict[str, str] = {
+    "seasonal_fit":    "Seasonal fit",
+    "baseline_safety": "Baseline safety",
+    "cluster_calm":    "Cluster calm",
+    "refuge_density":  "Refuge density",
+    "predictability":  "Predictability",
+}
+
+
+def _vnt_rank_hue(rank: int) -> tuple[str, str, str]:
+    if rank == 1:
+        return "#22C55E", "rgba(34,197,94,.14)", "rgba(34,197,94,.38)"
+    if rank == 2:
+        return "#5EEAD4", "rgba(94,234,212,.10)", "rgba(94,234,212,.30)"
+    if rank == 3:
+        return "#F59E0B", "rgba(245,158,11,.12)", "rgba(245,158,11,.32)"
+    return "#94A3B8", "rgba(148,163,184,.08)", "rgba(148,163,184,.24)"
+
+
+def _vnt_confidence_hue(confidence: str) -> str:
+    return {"HIGH": "#22C55E", "MEDIUM": "#F59E0B", "LOW": "#94A3B8"}.get(confidence, "#94A3B8")
+
+
+def _vnt_verdict_glyph(verdict: str) -> str:
+    return {
+        "STRONG_WINNER":     "★",
+        "SLIGHT_LEAD":       "→",
+        "TOO_CLOSE_TO_CALL": "≈",
+    }.get(verdict, "•")
+
+
+def _vnt_inject_css() -> None:
+    """One-shot CSS for the Vantage surface (idempotent per rerun)."""
+    if st.session_state.get("_vnt_css_injected"):
+        return
+    st.markdown(
+        """
+        <style>
+        .ws-vnt-hdr {
+          border: 1px solid rgba(148,163,184,.18);
+          border-radius: 16px;
+          padding: 18px 22px;
+          background: linear-gradient(180deg, rgba(30,41,59,.62), rgba(15,23,42,.72));
+          margin-bottom: 14px;
+        }
+        .ws-vnt-hdr-row { display:flex; align-items:center; gap:22px; flex-wrap:wrap; }
+        .ws-vnt-hdr-crown {
+          width: 108px; height: 108px; flex:0 0 auto;
+          border-radius: 22px;
+          display:flex; flex-direction:column; align-items:center; justify-content:center;
+          font-weight:800; color:#0F172A;
+          background: radial-gradient(circle at 30% 25%, rgba(255,255,255,.9), rgba(148,163,184,.05));
+          box-shadow: 0 8px 26px rgba(15,23,42,.28);
+          border: 2px solid rgba(148,163,184,.24);
+        }
+        .ws-vnt-hdr-crown .num { font-size:26px; line-height:1; }
+        .ws-vnt-hdr-crown .lbl { font-size:11px; letter-spacing:.08em; margin-top:6px; text-transform:uppercase; }
+        .ws-vnt-hdr-body { flex:1 1 260px; min-width:220px; }
+        .ws-vnt-tag {
+          display:inline-flex; align-items:center; gap:6px;
+          padding:3px 10px; border-radius:999px;
+          border:1px solid; font-size:11.5px; font-weight:700;
+          letter-spacing:.03em; margin-right:8px; margin-bottom:6px;
+        }
+        .ws-vnt-headline { font-size:17px; font-weight:700; color:#F1F5F9; margin-top:8px; line-height:1.35; }
+        .ws-vnt-meta { color:#94A3B8; font-size:12.5px; margin-top:6px; }
+        .ws-vnt-grid {
+          display:grid;
+          grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+          gap: 14px;
+          margin-bottom: 14px;
+        }
+        .ws-vnt-card {
+          border: 1px solid rgba(148,163,184,.16);
+          border-radius: 14px;
+          padding: 14px;
+          background: rgba(15,23,42,.5);
+        }
+        .ws-vnt-card-hdr { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:10px; }
+        .ws-vnt-card-title { font-size:15px; font-weight:700; color:#F1F5F9; }
+        .ws-vnt-card-sub { font-size:11.5px; color:#94A3B8; }
+        .ws-vnt-rank-pill {
+          display:inline-flex; align-items:center; gap:6px;
+          padding:2px 10px; border-radius:999px;
+          font-size:11.5px; font-weight:800; letter-spacing:.03em;
+          border:1px solid;
+        }
+        .ws-vnt-score-big { font-size:32px; font-weight:800; letter-spacing:-.01em; }
+        .ws-vnt-score-lbl { font-size:11px; color:#94A3B8; letter-spacing:.06em; text-transform:uppercase; margin-left:6px; }
+        .ws-vnt-bar-row { display:flex; align-items:center; gap:8px; margin-top:6px; font-size:11.5px; }
+        .ws-vnt-bar-name { flex:0 0 118px; color:#CBD5E1; }
+        .ws-vnt-bar-track {
+          flex:1 1 auto; height:8px; border-radius:6px;
+          background: rgba(148,163,184,.14);
+          overflow:hidden; position:relative;
+        }
+        .ws-vnt-bar-fill { height:100%; border-radius:6px; }
+        .ws-vnt-bar-val { flex:0 0 34px; text-align:right; color:#F1F5F9; font-weight:700; }
+        .ws-vnt-bar-rank { flex:0 0 30px; text-align:right; color:#94A3B8; font-size:10.5px; }
+        .ws-vnt-panel {
+          border: 1px solid rgba(148,163,184,.16);
+          border-radius: 12px;
+          padding: 12px 14px;
+          background: rgba(15,23,42,.44);
+          margin-bottom: 12px;
+        }
+        .ws-vnt-panel-title {
+          font-size:11.5px; color:#94A3B8; letter-spacing:.08em;
+          text-transform:uppercase; font-weight:700; margin-bottom:8px;
+        }
+        .ws-vnt-tradeoff { color:#E2E8F0; font-size:13px; margin-bottom:6px; line-height:1.5; }
+        .ws-vnt-tradeoff b { color:#F1F5F9; }
+        .ws-vnt-dimchip {
+          display:inline-flex; align-items:center; gap:5px;
+          padding:2px 8px; border-radius:999px; margin-right:6px; margin-bottom:4px;
+          font-size:11px; font-weight:700; letter-spacing:.03em;
+          background:rgba(148,163,184,.10); border:1px solid rgba(148,163,184,.18);
+          color:#E2E8F0;
+        }
+        .ws-vnt-dimchip .dot { width:8px; height:8px; border-radius:50%; }
+        .ws-vnt-dim-block { margin-bottom:8px; }
+        .ws-vnt-dim-title {
+          font-size:11.5px; color:#94A3B8; letter-spacing:.06em;
+          font-weight:700; text-transform:uppercase; margin-bottom:6px;
+        }
+        .ws-vnt-empty {
+          border:1px dashed rgba(148,163,184,.24); border-radius:14px;
+          padding:22px; text-align:center; color:#94A3B8;
+          background: rgba(15,23,42,.35);
+        }
+        .ws-vnt-empty h4 { color:#E2E8F0; margin:0 0 8px; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.session_state["_vnt_css_injected"] = True
+
+
+def render_vantage_empty(hint: str = "Add at least two destinations and a planned window above, then press **Compose Vantage**.") -> None:
+    _vnt_inject_css()
+    st.markdown(
+        f"""
+        <div class="ws-vnt-empty">
+          <h4>Vantage hasn't run for this field yet</h4>
+          <div>{hint}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _vnt_bar_row(name: str, dim: str, val: float, rank: int, total: int) -> str:
+    hue = _VNT_DIM_HUE.get(dim, "#94A3B8")
+    pct = max(0.0, min(100.0, float(val)))
+    rank_txt = f"#{rank}/{total}"
+    return (
+        '<div class="ws-vnt-bar-row">'
+        f'<div class="ws-vnt-bar-name">{_esc(name)}</div>'
+        '<div class="ws-vnt-bar-track">'
+        f'<div class="ws-vnt-bar-fill" style="width:{pct:.1f}%;background:{hue};"></div>'
+        '</div>'
+        f'<div class="ws-vnt-bar-val">{val:.0f}</div>'
+        f'<div class="ws-vnt-bar-rank">{rank_txt}</div>'
+        '</div>'
+    )
+
+
+def render_vantage(report) -> None:
+    """Full Vantage brief. `report` is a `vantage.VantageReport`."""
+    _vnt_inject_css()
+    verdict_hue = _VNT_VERDICT_HUE.get(report.verdict, "#5EEAD4")
+    conf_hue = _vnt_confidence_hue(report.global_confidence)
+    winner = report.candidates[0]
+
+    # --- Header: winner crown + verdict + tags + headline
+    tags_html = (
+        f'<span class="ws-vnt-tag" style="color:{verdict_hue};background:rgba(148,163,184,.06);border-color:{verdict_hue};">'
+        f'{_vnt_verdict_glyph(report.verdict)} {_esc(report.verdict.replace("_", " "))}</span>'
+        f'<span class="ws-vnt-tag" style="color:{conf_hue};background:rgba(148,163,184,.08);border-color:rgba(148,163,184,.24);">'
+        f'CONFIDENCE · {_esc(report.global_confidence)}</span>'
+        f'<span class="ws-vnt-tag" style="color:#CBD5E1;background:rgba(148,163,184,.08);border-color:rgba(148,163,184,.24);">'
+        f'FIELD · {len(report.candidates)}</span>'
+    )
+    st.markdown(
+        f"""
+        <div class="ws-vnt-hdr">
+          <div class="ws-vnt-hdr-row">
+            <div class="ws-vnt-hdr-crown">
+              <div class="num">{winner.overall_score:.1f}</div>
+              <div class="lbl">Winner</div>
+            </div>
+            <div class="ws-vnt-hdr-body">
+              <div>{tags_html}</div>
+              <div class="ws-vnt-headline">{_esc(report.headline)}</div>
+              <div class="ws-vnt-meta">
+                Window: <b>{_esc(report.planned_start)} → {_esc(report.planned_end)}</b>
+                · {report.days} day{'s' if report.days != 1 else ''}
+                · margin: <b>{report.margin:.1f}</b>
+                · vantage id: <code style="color:#94A3B8;">{_esc(report.vantage_id)}</code>
+              </div>
+            </div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # --- Head-to-head candidate grid
+    total = len(report.candidates)
+    cards: list[str] = []
+    for r in report.candidates:
+        accent, bg_soft, bg_hard = _vnt_rank_hue(r.rank)
+        conf = _vnt_confidence_hue(r.confidence)
+        bars = "".join(
+            _vnt_bar_row(
+                _VNT_DIM_LABEL.get(dim, dim),
+                dim,
+                r.sub_scores[dim].score,
+                r.rank_by_dim.get(dim, 0),
+                total,
+            )
+            for dim in ("seasonal_fit", "baseline_safety", "cluster_calm", "refuge_density", "predictability")
+        )
+        rank_pill = (
+            f'<span class="ws-vnt-rank-pill" '
+            f'style="color:{accent};background:{bg_soft};border-color:{bg_hard};">'
+            f'#{r.rank}</span>'
+        )
+        conf_pill = (
+            f'<span class="ws-vnt-rank-pill" '
+            f'style="color:{conf};background:rgba(148,163,184,.06);border-color:rgba(148,163,184,.24);">'
+            f'{_esc(r.confidence)}</span>'
+        )
+        cards.append(
+            f"""
+            <div class="ws-vnt-card" style="border-color:{bg_hard};">
+              <div class="ws-vnt-card-hdr">
+                <div>
+                  <div class="ws-vnt-card-title">{_esc(r.candidate.label)}</div>
+                  <div class="ws-vnt-card-sub">
+                    ({r.candidate.lat:.4f}, {r.candidate.lon:.4f}) · {r.candidate.radius_km:.1f} km
+                    · SII {r.almanac_sii:.0f} ({_esc(r.almanac_band)})
+                    · {r.incidents_supporting} inc.
+                  </div>
+                </div>
+                <div style="text-align:right;">
+                  <div>{rank_pill} {conf_pill}</div>
+                  <div style="margin-top:6px;">
+                    <span class="ws-vnt-score-big" style="color:{accent};">{r.overall_score:.1f}</span>
+                    <span class="ws-vnt-score-lbl">overall</span>
+                  </div>
+                </div>
+              </div>
+              {bars}
+            </div>
+            """
+        )
+    st.markdown(
+        f'<div class="ws-vnt-grid">{"".join(cards)}</div>',
+        unsafe_allow_html=True,
+    )
+
+    # --- Per-dimension ranking chips
+    dim_blocks: list[str] = []
+    for dim in ("seasonal_fit", "baseline_safety", "cluster_calm", "refuge_density", "predictability"):
+        hue = _VNT_DIM_HUE.get(dim, "#94A3B8")
+        ordered = sorted(report.candidates, key=lambda x: -x.sub_scores[dim].score)
+        chips = "".join(
+            f'<span class="ws-vnt-dimchip">'
+            f'<span class="dot" style="background:{hue};"></span>'
+            f'#{i + 1} {_esc(x.candidate.label)} · {x.sub_scores[dim].score:.0f}'
+            f'</span>'
+            for i, x in enumerate(ordered)
+        )
+        dim_blocks.append(
+            f"""
+            <div class="ws-vnt-dim-block">
+              <div class="ws-vnt-dim-title" style="color:{hue};">{_VNT_DIM_LABEL.get(dim, dim)}</div>
+              <div>{chips}</div>
+            </div>
+            """
+        )
+    st.markdown(
+        f"""
+        <div class="ws-vnt-panel">
+          <div class="ws-vnt-panel-title">Who wins on what</div>
+          {"".join(dim_blocks)}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # --- Trade-offs
+    if report.trade_offs:
+        rows = "".join(
+            f'<div class="ws-vnt-tradeoff">• {_esc(t.sentence)}</div>'
+            for t in report.trade_offs
+        )
+        st.markdown(
+            f"""
+            <div class="ws-vnt-panel">
+              <div class="ws-vnt-panel-title">Honest trade-offs</div>
+              {rows}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <div class="ws-vnt-panel">
+              <div class="ws-vnt-panel-title">Honest trade-offs</div>
+              <div class="ws-vnt-tradeoff" style="color:#94A3B8;">
+                The winner is uncontested on every dimension in the field.
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # --- Summary lines
+    if report.summary_lines:
+        bullets = "".join(
+            f'<li style="margin-bottom:4px;color:#CBD5E1;font-size:13px;">{_esc(s)}</li>'
+            for s in report.summary_lines
+        )
+        st.markdown(
+            f"""
+            <div class="ws-vnt-panel">
+              <div class="ws-vnt-panel-title">At-a-glance</div>
+              <ul style="margin:0;padding-left:20px;">{bullets}</ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )

@@ -36,6 +36,7 @@ from theme import (
     render_prism, render_prism_empty,
     render_odyssey, render_odyssey_empty,
     render_almanac, render_almanac_empty,
+    render_vantage, render_vantage_empty,
 )
 import companion as cp
 import itinerary as itn
@@ -52,6 +53,7 @@ import nomad as nmd
 import convoy as cvy
 import ledger as ldg
 import almanac as alm
+import vantage as vnt
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -345,7 +347,7 @@ if role == "Tourist App":
         "Pulse", "Beacon", "Map", "Plan Route", "Itinerary", "Live Trip", "Forecast",
         "Advisory", "Compass", "StaySafe", "Sentinel", "Refuge", "Tempo",
         "Report Hazard", "Alerts", "SOS", "Trip Log", "Echo", "Prism", "Odyssey",
-        "Nomad", "Convoy", "Ledger", "Almanac",
+        "Nomad", "Convoy", "Ledger", "Almanac", "Vantage",
     ]
     tabs = st.tabs(tab_labels)
 
@@ -4270,6 +4272,192 @@ if role == "Tourist App":
                 st.code(alm.to_json(report, indent=2), language="json")
         else:
             render_almanac_empty()
+
+    # ---------------- Vantage — Multi-Destination Head-to-Head Advisor (Day 101)
+    # Almanac (Day 96) picks the *week*; every other engine prices a single
+    # corridor. Vantage picks the *destination for a given week* — 2..6
+    # candidates scored on five dimensions (seasonal fit, baseline safety,
+    # cluster calm, refuge density, predictability), weighted, and
+    # collapsed to a head-to-head verdict with honest trade-off narratives
+    # for every runner-up. Read-only against the app's data; nothing new
+    # is persisted.
+    with tabs[24]:
+        st.subheader("Vantage — Multi-Destination Head-to-Head Advisor")
+        st.caption(
+            "Almanac answers **which week** to go. Vantage answers **which "
+            "corridor** for that week. Pick 2–6 destinations, dial the "
+            "dimension weights to your group's priorities, and read the "
+            "head-to-head verdict — plus one honest sentence naming where "
+            "every runner-up beats the winner."
+        )
+
+        _vnt_default_field = [
+            {"label": "Baga Corridor",       "lat": 15.5490, "lon": 73.7710, "radius_km": 3.0, "on": True},
+            {"label": "Aguada Cliff",        "lat": 15.4920, "lon": 73.7822, "radius_km": 2.5, "on": True},
+            {"label": "Panjim Old Quarter",  "lat": 15.4989, "lon": 73.8278, "radius_km": 2.0, "on": True},
+            {"label": "Palolem Beach South", "lat": 15.0100, "lon": 74.0230, "radius_km": 2.5, "on": False},
+            {"label": "Arambol North",       "lat": 15.6870, "lon": 73.7050, "radius_km": 2.5, "on": False},
+            {"label": "Current location",    "lat": float(my["lat"]), "lon": float(my["lon"]), "radius_km": 3.0, "on": False},
+        ]
+        if "vnt_field" not in st.session_state:
+            st.session_state.vnt_field = _vnt_default_field
+
+        with st.expander("Candidate field & planned window", expanded=True):
+            colH1, colH2 = st.columns([2, 1])
+            with colH1:
+                st.caption(
+                    "Toggle candidates on/off, tweak coordinates or radius. "
+                    "At least two must be enabled."
+                )
+                new_field: list[dict] = []
+                for i, row in enumerate(st.session_state.vnt_field):
+                    with st.container(border=True):
+                        c1, c2, c3, c4, c5 = st.columns([1.5, 1, 1, 0.9, 0.6])
+                        with c1:
+                            row_label = st.text_input(
+                                "Label", value=str(row["label"]),
+                                key=f"vnt_label_{i}", label_visibility="collapsed",
+                            )
+                        with c2:
+                            row_lat = st.number_input(
+                                "Lat", value=float(row["lat"]),
+                                format="%.4f", step=0.001,
+                                key=f"vnt_lat_{i}", label_visibility="collapsed",
+                            )
+                        with c3:
+                            row_lon = st.number_input(
+                                "Lon", value=float(row["lon"]),
+                                format="%.4f", step=0.001,
+                                key=f"vnt_lon_{i}", label_visibility="collapsed",
+                            )
+                        with c4:
+                            row_r = st.number_input(
+                                "km", value=float(row["radius_km"]),
+                                min_value=0.5, max_value=15.0, step=0.5,
+                                key=f"vnt_r_{i}", label_visibility="collapsed",
+                            )
+                        with c5:
+                            row_on = st.checkbox(
+                                "on", value=bool(row["on"]),
+                                key=f"vnt_on_{i}",
+                            )
+                    new_field.append({
+                        "label": row_label, "lat": row_lat, "lon": row_lon,
+                        "radius_km": row_r, "on": row_on,
+                    })
+                st.session_state.vnt_field = new_field
+            with colH2:
+                vnt_start = st.date_input(
+                    "Planned start",
+                    value=date(2026, 5, 24),
+                    key="vnt_start",
+                )
+                vnt_days = st.number_input(
+                    "Trip length (days)",
+                    min_value=1, max_value=21, value=4, step=1,
+                    key="vnt_days",
+                )
+                vnt_include_pending = st.checkbox(
+                    "Include pending incidents",
+                    value=True, key="vnt_include_pending",
+                    help="Pending incidents feed the Almanac SII (down-weighted ×0.6).",
+                )
+
+        with st.expander("Dimension weights (renormalised to sum 1)", expanded=False):
+            st.caption(
+                "Move the sliders to reflect what your group actually cares "
+                "about — medical vulnerability → up refuge density; crowd-shy "
+                "→ up seasonal fit; unfamiliar corridor → up predictability."
+            )
+            wcol1, wcol2, wcol3, wcol4, wcol5 = st.columns(5)
+            with wcol1:
+                w_sf = st.slider("Seasonal fit", 0.0, 1.0, 0.30, 0.05, key="vnt_w_sf")
+            with wcol2:
+                w_bs = st.slider("Baseline safety", 0.0, 1.0, 0.25, 0.05, key="vnt_w_bs")
+            with wcol3:
+                w_cc = st.slider("Cluster calm", 0.0, 1.0, 0.20, 0.05, key="vnt_w_cc")
+            with wcol4:
+                w_rd = st.slider("Refuge density", 0.0, 1.0, 0.15, 0.05, key="vnt_w_rd")
+            with wcol5:
+                w_pr = st.slider("Predictability", 0.0, 1.0, 0.10, 0.05, key="vnt_w_pr")
+
+        vnt_compose = st.button(
+            "Compose Vantage",
+            type="primary",
+            use_container_width=True,
+            key="vnt_compose",
+        )
+
+        if vnt_compose:
+            enabled = [r for r in st.session_state.vnt_field if r["on"]]
+            if len(enabled) < 2:
+                st.error("Enable at least two candidates to run a head-to-head.")
+            else:
+                cands_use = [
+                    vnt.Candidate(
+                        label=str(r["label"]),
+                        lat=float(r["lat"]),
+                        lon=float(r["lon"]),
+                        radius_km=float(r["radius_km"]),
+                    )
+                    for r in enabled
+                ]
+                weights_use = {
+                    "seasonal_fit":    float(w_sf),
+                    "baseline_safety": float(w_bs),
+                    "cluster_calm":    float(w_cc),
+                    "refuge_density":  float(w_rd),
+                    "predictability":  float(w_pr),
+                }
+                try:
+                    vnt_report = vnt.compose_vantage_report(
+                        cands_use,
+                        planned_start=vnt_start,
+                        days=int(vnt_days),
+                        incidents=inc_df.to_dict("records") if not inc_df.empty else [],
+                        pois=poi_df.to_dict("records") if not poi_df.empty else [],
+                        geofences=GEOFENCES,
+                        weights=weights_use,
+                        include_pending=bool(vnt_include_pending),
+                    )
+                    st.session_state["vnt_last_report"] = vnt_report
+                except ValueError as e:
+                    st.error(str(e))
+
+        vnt_report = st.session_state.get("vnt_last_report")
+        if vnt_report is not None:
+            render_vantage(vnt_report)
+
+            st.markdown("---")
+            ex_v1, ex_v2, ex_v3 = st.columns([1, 1, 1])
+            with ex_v1:
+                st.download_button(
+                    "Download JSON (waysafe.vantage.v1)",
+                    data=vnt.to_json(vnt_report, indent=2),
+                    file_name="waysafe_vantage.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+            with ex_v2:
+                st.download_button(
+                    "Download Markdown decision brief",
+                    data=vnt.to_markdown(vnt_report),
+                    file_name="waysafe_vantage.md",
+                    mime="text/markdown",
+                    use_container_width=True,
+                )
+            with ex_v3:
+                if st.button("Clear Vantage", use_container_width=True, key="vnt_clear"):
+                    st.session_state.pop("vnt_last_report", None)
+                    st.rerun()
+
+            t_vnt_md, t_vnt_json = st.tabs(["Markdown preview", "JSON preview"])
+            with t_vnt_md:
+                st.markdown(vnt.to_markdown(vnt_report))
+            with t_vnt_json:
+                st.code(vnt.to_json(vnt_report, indent=2), language="json")
+        else:
+            render_vantage_empty()
 
 elif role == "Authority Dashboard":
     st.title("Authority Dashboard")
