@@ -23,8 +23,9 @@ from app.routers.brief import router as brief_router
 from app.routers.reference import router as reference_router
 from app.routers.anchor import router as anchor_router
 from app.routers.ramp import router as ramp_router
+from app.routers.spec import router as spec_router
 
-app = FastAPI(title="Credicrew API", version="0.20.0")
+app = FastAPI(title="Credicrew API", version="0.21.0")
 
 # Allow local dev UI
 app.add_middleware(
@@ -57,6 +58,7 @@ app.include_router(brief_router)
 app.include_router(reference_router)
 app.include_router(anchor_router)
 app.include_router(ramp_router)
+app.include_router(spec_router)
 
 
 @app.get("/")

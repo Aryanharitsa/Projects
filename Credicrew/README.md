@@ -77,8 +77,23 @@ concede & release), with a copy-paste nudge script pre-written for the
 top driver, a half-life-in-days estimate for how long the momentum
 lasts if left untouched, and a portfolio-wide ₹ exposure roll-up so the
 Tuesday-morning question — *which candidates am I about to lose, and
-what do I say now?* — has an answer before the second coffee. All from
-a dark, fast, single-page workspace.
+what do I say now?* — has an answer before the second coffee, and now
+**closes the loop back at the top** with **Spec** — the JD Pre-Flight
+Auditor that runs eight independent lenses (inclusion, requirement
+bloat, impossible-experience asks, comp reality, readability,
+completeness, market TAM, buzzword fluff) against your draft, rolls
+them into a single 0-100 spec-health score, highlights every biased
+term / impossible ask / buzzword inline in the body, applies a
+one-click rewrite that swaps `rockstar → senior engineer`, deletes
+`world-class` and `synergy`, walks `12 years of Kubernetes` down to
+`~10+ years of Kubernetes` with the birth-year math shown, stubs the
+missing sections your JD forgot (Responsibilities · Team · Growth ·
+Benefits · Comp), auto-appends a market-aligned comp band when yours
+is missing, and forecasts the funnel that JD would produce (days to
+hire · applicants per week · onsites per week · projected hires per
+month · post-rewrite score delta) — so a JD never leaves for Discover
+carrying signals that torch the pool downstream. All from a dark, fast,
+single-page workspace.
 
 The same scoring + email + interview + decision + offer logic runs in
 the browser (for instant UI feedback) and on the FastAPI backend (for
@@ -88,7 +103,77 @@ they're generated.
 
 ---
 
-## What's new — Ramp (Day 97)
+## What's new — Spec (Day 102)
+
+Every prior Credicrew surface starts from a JD and works forward: Discover
+matches, Verdict explains the passes, Brief preps the panelist, Ramp
+onboards the hire. Nothing looked at the JD itself *before* it hit the
+funnel — and a broken JD torches the funnel silently. **Spec** (`/spec`)
+is the pre-flight lens.
+
+Paste a draft. Eight independent lenses run against it — inclusion,
+requirement bloat, impossible-experience asks, comp reality, readability,
+completeness, market TAM, buzzword fluff — and roll their per-lens
+scores into a single 0-100 **spec-health score** (weighted average,
+byte-identical between the browser and the FastAPI `POST /spec/audit`
+endpoint). Alongside every hit sits a **rewrite proposal** the studio can
+apply in one click: biased terms (`rockstar`, `young team`,
+`digital native`, `native english`) auto-swap to inclusive replacements
+with the reason inline; buzzwords (`world-class`, `synergy`,
+`10x engineer`, `cutting-edge`) get deleted; **impossible asks** get
+walked down (a call for `12 years of Kubernetes` when Kubernetes shipped
+in 2014 rewrites to `~10+ years of Kubernetes` with the birth year
+explained); **missing sections** (Responsibilities, Requirements, Team,
+Stack, Comp, Location, Benefits, Growth, About) get stubbed with
+market-ready boilerplate; a **missing comp band** appends the market
+P25–P75 automatically. The audit also predicts the funnel that JD will
+produce: views/day, apply-rate, expected onsites/week, days-to-hire,
+projected hires/month, and — crucially — the **projected spec score if
+you accept the rewrite** so you can see the delta before you commit.
+
+Under the hood: `backend/app/services/spec.py` (~700 LOC pure-stdlib,
+regex-driven) ships an `INCLUSION_TERMS` dictionary of 29 curated bias
+patterns (each with severity, why, and replacement), a `FLUFF_TERMS`
+list of 20 buzzword patterns, a `TECH_BIRTH_YEAR` map for 40+
+technologies (React=2013, Kubernetes=2014, Rust=2015, Next.js=2016,
+Bun=2022, Shadcn=2023…), a Flesch-Kincaid grade-level implementation
+from scratch, a **10-section completeness rubric** (weighted
+`critical/warn/info`), an INR-based comp market model (`MARKET_BASE_LPA`
+per seniority × `HOT_SKILL_UPLIFT` per hot skill × `LOCATION_MULT`),
+and a greedy rewrite compiler that applies fixes right-to-left so
+offsets stay valid. `frontend/src/lib/spec.ts` (~700 LOC) mirrors every
+constant and function so an offline audit in the studio matches the API
+byte-for-byte. `POST /spec/audit` accepts `{title, body, must_haves,
+nice_to_haves, seniority, location, comp_min_lpa, comp_max_lpa,
+candidates}` and returns the same `{spec_score, tier, tier_label, lenses,
+signals, counts, rewrite, funnel, projected_after_rewrite}` the studio
+renders. `GET /spec/defaults` exposes every physics constant so an
+external client can render the same score.
+
+The `/spec` studio itself is a dark, dense workspace: a **spec-health
+score ring** (color-graded by tier — Ship-ready · Ship with polish ·
+Needs rework · Do not publish) sits next to a tier-blurb and the
+post-rewrite projection; four **seed JDs** load from a dropdown (the
+Rockstar JD, the Clean JD, the Underpriced JD, the Impossible-Years JD)
+so you can watch every lens fire on the way to a score; the JD editor
+carries title, seniority, location, comp band, and chip editors for
+must-haves and nice-to-haves; a **live highlighted body** underlines
+every biased term, impossible ask, and buzzword inline with tooltips;
+an **8-lens grid** shows per-lens score, weight, and contribution with a
+sparkline bar and top signals; a **signals stream** aggregates every
+warning severity-first with the lens color as a left-border; a
+**rewrite panel** carries a before/after diff with `-<from>` /
+`+<to>` chips, the lens tag, and the reason for every applied edit; a
+**funnel-forecast strip** shows the six KPIs the JD would produce in
+production; the whole draft persists to `localStorage` and exports to
+Markdown.
+
+Every other Credicrew surface starts from a JD. Now Credicrew fixes the
+JD too.
+
+---
+
+## Previous move — Ramp (Day 97)
 
 Every prior Credicrew surface answers a *hiring* question. Match ranks
 fit, Roles moves people through pipeline, Interview Kit runs the loop,

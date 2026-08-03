@@ -17,11 +17,12 @@ export default function Navbar() {
           <Link href="/hq" className="rounded-lg px-3 py-1.5 text-sm text-white/70 hover:bg-white/5 hover:text-white">Command Center</Link>
           <Link href="/compass" className="rounded-lg px-3 py-1.5 text-sm text-white/70 hover:bg-white/5 hover:text-white">Compass</Link>
           <Link href="/anchor" className="rounded-lg px-3 py-1.5 text-sm text-white/70 hover:bg-white/5 hover:text-white">Anchor</Link>
+          <Link href="/ramp" className="rounded-lg px-3 py-1.5 text-sm text-white/70 hover:bg-white/5 hover:text-white">Ramp</Link>
           <Link
-            href="/ramp"
+            href="/spec"
             className="relative rounded-lg px-3 py-1.5 text-sm text-white/70 hover:bg-white/5 hover:text-white"
           >
-            Ramp
+            Spec
             <span className="ml-1 inline-block rounded-full bg-gradient-to-br from-fuchsia-400 via-rose-400 to-amber-400 px-1.5 py-[1px] text-[9px] font-bold uppercase tracking-widest text-neutral-950">
               NEW
             </span>
