@@ -27,29 +27,155 @@ thresholds, three shippable picks, a live threshold curve, and a JSON
 config a middleware can enforce byte‑for‑byte), **Curtain**: the two‑
 sided data‑egress studio (14 entity detectors × 5 redaction
 strategies, output‑side leak scan, monthly $‑exposure forecast, and a
-byte‑stable `policy_id` a middleware can pin to) — and, new this
-round, **Attest**: the deterministic grounding &amp; claim‑verification
-studio. Given one or more source passages and a model response,
-Attest splits the response into atomic claims, grounds each against
-the sources with a sliding‑window Jaccard search, verifies every
-entity and every number in the claim against the winning span, flags
-polarity flips and family‑matched number contradictions, assigns one
-of six verdicts (`verified` · `partial` · `hedged` · `unsupported` ·
-`contradicted` · `question`), scores the whole response on a 0–100
-**Fidelity Score** (band: excellent / solid / risky / weak /
-critical), and compiles a shippable **Grounding Contract** with a
-stable `contract_id` that a middleware can enforce byte‑for‑byte on
-every LLM call. Three demo scenarios — Kepler‑452b fact sheet, ISO
-27001 A.5 helpdesk answer, Acme Corp Q3 earnings summary — light up
-on first render with three mock models each, so the
-flagship‑vs‑mid‑tier‑vs‑small‑cheap failure gradient is visible
-before you type a character.
+byte‑stable `policy_id` a middleware can pin to), **Attest**: the
+deterministic grounding &amp; claim‑verification studio (six verdict
+bands, a 0–100 Fidelity Score, a shippable Grounding Contract with a
+stable `contract_id`) — and, new this round, **Ledger**: the
+multi‑workload cost forecast &amp; budget guard. Ledger simulates any
+of five canonical workloads (support chat, dev copilot, content ops,
+data extraction, voice agent) against any of 14 catalog models
+across three providers and three tiers, forecasts spend day‑by‑day
+over any 7–90 day horizon with compounded growth, pins a monthly
+budget cap, flips a `green / amber / red` band, computes headroom
+and days‑to‑exhaust, ships three shippable model picks
+(**conservative** cheapest‑that‑meets‑quality · **balanced** best
+cost/quality ratio · **aggressive** highest quality under cap),
+proposes traffic‑shift downgrade paths with 25/50/75/100 % blend
+tiles, splits the workload into Zipf‑ish tenants with automatic
+noisy‑neighbor detection and a fair‑share reallocation proposal, and
+compiles a byte‑stable JSON runbook a middleware can pin to via a
+stable `ledger_id`.
 
 Built with a Flask backend and a React + Tailwind + shadcn/ui frontend.
 
 ---
 
-## 🆕 What's new — Attest: Claim‑Verification &amp; Grounding Studio (Day 98)
+## 🆕 What's new — Ledger: Multi‑Workload Cost Forecast &amp; Budget Guard (Day 103)
+
+> Every prior LLM_Playground surface answered *quality* (Arena, Rubrics,
+> Judge, Suites), *robustness* (Adversary, Drift, Surgeon), *single‑call
+> cost / model pick* (Frontier), *cascade routing* (Relay), *input‑side
+> safety* (Sentinel), *semantic response caching* (Cache), *two‑sided
+> data egress* (Curtain), or *claim grounding* (Attest). None of them
+> answer the *ops question* every LLM deployment hits by the end of
+> month one, when finance asks the CTO for a number:
+> **at the traffic mix we're actually running, what are we on track to
+> spend this month, next quarter, next year — and where do the guard
+> rails sit before the bill becomes the news?**
+
+**Ledger** is that surface, end to end. Deterministic, offline, zero
+third‑party deps, zero persistence, zero LLM calls — same
+`(workload, model, budget, growth, horizon)` tuple yields the same
+forecast byte‑for‑byte, which is why the studio lights up on first
+page load without any provider credentials and stays byte‑identical
+across refreshes.
+
+### The physics
+
+Given a **workload** (five seeds ship — support_chat, dev_copilot,
+content_ops, data_extraction, voice_agent — each carrying a daily
+request base, input/output token medians, per‑workload variance,
+diurnal + weekly arrival curves, retry rate, tenant count, and its
+own minimum quality floor), a **model** picked from a 14‑entry
+catalog spanning cheap / mid / flagship across Anthropic, OpenAI,
+and Google (each with input $/1M, output $/1M, median latency, RPM,
+TPM, and a 0–100 quality score), an optional **growth rate** (%/mo,
+compounded weekly), and a **forecast horizon** (7 – 90 days), Ledger:
+
+1. **Simulates a daily traffic curve** — Poisson‑ish request counts
+   per day with a 24‑bucket diurnal curve (03:00 trough, 14:00 peak),
+   a 7‑bucket weekly curve (Mon–Tue peak, weekend dip tuned per
+   workload), and weekly growth compounding. Fully deterministic
+   (32‑bit LCG seeded off SHA‑256 of the inputs).
+2. **Draws token distributions** — per‑day mean input/output tokens
+   as lognormal samples anchored on the workload's median with the
+   catalog's per‑workload variance profile.
+3. **Prices the day** — input‑token cost + output‑token cost +
+   retry‑surcharge (workload‑specific retry rate priced at full
+   request cost) → per‑day series → per‑week roll‑up → monthly and
+   annual run‑rate → growth‑adjusted 3‑month / 12‑month projections
+   → daily p50 / p90 / p99 confidence bands.
+4. **Budget guard** — given a monthly cap, compute
+   `headroom_pct`, `days_to_exhaust`, and a
+   `green` / `amber` / `red` band (>70 % → amber, >90 % → red).
+5. **Downgrade paths** — pick the three next‑cheaper models that
+   still clear the workload's quality floor, and for each one
+   compute both the exact traffic‑shift % that brings blended
+   monthly under cap, and 25/50/75/100 % blend tiles the frontend
+   renders as clickable chips.
+6. **Route optimizer** — enumerate every `(workload → model)` in the
+   catalog, scoring each on cost efficiency × quality × cap penalty,
+   returning three shippable picks: **conservative** (cheapest that
+   still meets quality floor), **balanced** (best combined score
+   under cap), **aggressive** (highest quality under cap). Each
+   carries a stable 12‑char `recipe_id` (SHA‑256 over
+   `(workload, model, budget)`).
+7. **Tenant guard** — Zipf‑ish deterministic split of the workload
+   into per‑workload tenant counts (22 for dev_copilot, 68 for
+   support_chat, …) with a small `±8 %` deterministic wobble.
+   Automatic noisy‑neighbor detection (any tenant whose share is
+   `> 3.5 ×` the median share) and a fair‑share reallocation
+   proposal that caps noisy tenants at `3 ×` median and redistributes
+   the excess evenly.
+8. **Comparison matrix** — the full `5 workloads × 14 models = 70`
+   monthly‑cost grid in one call, with per‑cell green→red shading
+   scaled to `2 ×` the current monthly cap; dim cells mark models
+   that fall below the workload's quality floor. Click any cell to
+   snap the studio to that pair.
+9. **Compiler** — emits a byte‑stable JSON runbook with a five‑step
+   `pipeline[]` (forecast → cap → optional downgrade_if → alert →
+   export), an `expected{}` block (blended monthly, annual, headroom,
+   peak concurrency, daily p90), and a stable
+   `ledger_id = sha256(workload · model · cap · quality_floor · growth · horizon · downgrade · shift · salt)[:16]`
+   a middleware can pin to. Markdown export is a paste‑into‑runbook
+   render of the same config for on‑call docs.
+
+**Determinism guarantee:** same `(workload, model, budget, growth,
+horizon, downgrade, shift)` tuple always produces the same runbook
+byte‑for‑byte. No LLM calls. No third‑party deps. No persistence.
+Pure functions. The demo lights up on first page load with the
+Dev Copilot × Claude Opus 5 scenario — **$29.3 k projected monthly
+on a $25 k cap** (band=red, 25.6 days to exhaust) — so every UI
+panel (three picks, downgrade blends, tenant fair‑share proposal)
+exercises real data before you touch a control.
+
+### The studio
+
+An amber → orange → rose hero (the money palette, deliberately
+contrasted with Cache's sky→emerald) rides two 132 px rings: a
+headroom ring hued by band (`emerald` green · `amber` amber ·
+`rose` red) with the band chip and days‑to‑exhaust callout beside
+it. Below it a 4‑tile metric strip (Monthly cost / 12‑month
+projection / Headroom / Peak concurrency), then a three‑RecCard row
+(Conservative · Balanced · Aggressive) that click‑to‑snap the model
+selector; each card shows the picked model, its provider, quality
+score, monthly / annual $, headroom %, cost per 1k requests, and its
+12‑char recipe_id. The config panel exposes the five workload cards,
+14 model chips (dim if below the current workload's quality floor),
+a monthly‑budget input, and three sliders (growth 0–30 %/mo, horizon
+7–90 days, volume 0.25–4 ×). The **720 × 240 SVG cost forecast**
+stacks input‑tokens (sky) + output‑tokens (workload hue) + retries
+(rose) per day, with a dashed rose daily‑cap line where the monthly
+budget divided by 30 lands, and daily p50 / p90 / p99 callouts on the
+card header. The **downgrade paths panel** renders each cheaper
+alternative as a card with an inline `shift‑to‑cap %` recommendation
+and four clickable blend tiles (25 / 50 / 75 / 100 %) each showing
+blended monthly $ + headroom %, coloured emerald if the blend
+brings us under cap and rose if not — clicking any tile locks that
+downgrade into the compiled runbook. The **workload × model
+heatmap** is the full 5 × 14 grid with green→sky→amber→rose shading
+scaled to 2 × the monthly cap; dim cells fall below the workload's
+quality floor; click any cell to snap. The **tenant guard** renders
+the top‑14 tenants as gradient bars (sky→violet for calm, amber→rose
+for noisy) with each tenant's share % and monthly $, and a header
+callout for the fair‑share reallocation move if any is needed.
+Finally, the **compiled ledger panel** shows the 5‑step pipeline,
+a 6‑tile expected block, and full JSON + Markdown side‑by‑side with
+Copy‑JSON / Copy‑MD / Download buttons.
+
+---
+
+## What's new — Attest: Claim‑Verification &amp; Grounding Studio (Day 98)
 
 > Every prior LLM_Playground surface answered *quality* (Arena, Rubrics, Judge,
 > Suites), *robustness* (Adversary, Drift, Surgeon), *cost / routing*

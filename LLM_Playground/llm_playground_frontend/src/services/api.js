@@ -991,6 +991,56 @@ class ApiService {
     return this.request('/attest/seed');
   }
 
+  // ─── Studio Ledger — Multi-Workload Cost Forecast & Budget Guard (Day 103) ───
+  async ledgerDefaults() {
+    return this.request('/ledger/defaults');
+  }
+  async ledgerCatalog() {
+    return this.request('/ledger/catalog');
+  }
+  async ledgerWorkloads() {
+    return this.request('/ledger/workloads');
+  }
+  async ledgerForecast(payload) {
+    return this.request('/ledger/forecast', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async ledgerPlan(payload) {
+    return this.request('/ledger/plan', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async ledgerOptimize(payload) {
+    return this.request('/ledger/optimize', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async ledgerTenants(payload) {
+    return this.request('/ledger/tenants', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async ledgerMatrix(payload) {
+    return this.request('/ledger/matrix', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async ledgerCompile(payload) {
+    return this.request('/ledger/compile', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+  async ledgerSeed() {
+    return this.request('/ledger/seed');
+  }
+
   // ─── Studio Insights ───────────────────────────────────────────────────────
   // Cross-cutting analytics over the whole run history: model scorecards, the
   // quality/cost efficiency frontier, spend timeline, and provider roll-up.

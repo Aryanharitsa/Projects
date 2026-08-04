@@ -29,6 +29,7 @@ from src import sentinel as sentinel_lib
 from src import cache as cache_lib
 from src import curtain as curtain_lib
 from src import attest as attest_lib
+from src import ledger as ledger_lib
 
 llm_bp = Blueprint('llm', __name__)
 
@@ -2767,5 +2768,209 @@ def attest_seed():
     try:
         return jsonify({'success': True, 'seed': attest_lib.seed_demo()})
     except Exception as e:  # pragma: no cover - defensive
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Ledger — Multi-Workload Cost Forecast & Budget Guard (Day 103)
+# ═══════════════════════════════════════════════════════════════════════════
+def _ledger_common(data: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        'workload_id': str(data.get('workload_id') or ''),
+        'model_id': str(data.get('model_id') or ''),
+        'growth_pct_per_month': float(data.get('growth_pct_per_month')
+                                       or ledger_lib.DEFAULT_GROWTH_PCT_PER_MONTH),
+        'horizon_days': int(data.get('horizon_days')
+                             or ledger_lib.DEFAULT_HORIZON_DAYS),
+        'volume_multiplier': float(data.get('volume_multiplier') or 1.0),
+    }
+
+
+@llm_bp.route('/ledger/defaults', methods=['GET'])
+def ledger_defaults():
+    try:
+        return jsonify({'success': True, 'defaults': ledger_lib.defaults()})
+    except Exception as e:  # pragma: no cover
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/catalog', methods=['GET'])
+def ledger_catalog():
+    try:
+        return jsonify({'success': True, 'catalog': ledger_lib.list_catalog()})
+    except Exception as e:  # pragma: no cover
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/workloads', methods=['GET'])
+def ledger_workloads():
+    try:
+        return jsonify({'success': True,
+                         'workloads': ledger_lib.list_workloads()})
+    except Exception as e:  # pragma: no cover
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/forecast', methods=['POST'])
+def ledger_forecast():
+    try:
+        data = request.get_json(silent=True) or {}
+        common = _ledger_common(data)
+        if not common['workload_id'] or not common['model_id']:
+            return jsonify({'success': False,
+                             'error': 'workload_id and model_id required'}), 400
+        budget = data.get('monthly_budget_usd')
+        result = ledger_lib.forecast(
+            workload_id=common['workload_id'],
+            model_id=common['model_id'],
+            monthly_budget_usd=(float(budget) if budget is not None else None),
+            growth_pct_per_month=common['growth_pct_per_month'],
+            horizon_days=common['horizon_days'],
+            volume_multiplier=common['volume_multiplier'],
+        )
+        return jsonify({'success': True, 'forecast': result})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/plan', methods=['POST'])
+def ledger_plan():
+    try:
+        data = request.get_json(silent=True) or {}
+        common = _ledger_common(data)
+        budget = data.get('monthly_budget_usd')
+        if budget is None:
+            return jsonify({'success': False,
+                             'error': 'monthly_budget_usd required'}), 400
+        result = ledger_lib.budget_plan(
+            workload_id=common['workload_id'],
+            model_id=common['model_id'],
+            monthly_budget_usd=float(budget),
+            growth_pct_per_month=common['growth_pct_per_month'],
+            horizon_days=common['horizon_days'],
+            volume_multiplier=common['volume_multiplier'],
+        )
+        return jsonify({'success': True, 'plan': result})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/optimize', methods=['POST'])
+def ledger_optimize():
+    try:
+        data = request.get_json(silent=True) or {}
+        common = _ledger_common(data)
+        budget = data.get('monthly_budget_usd')
+        if budget is None:
+            return jsonify({'success': False,
+                             'error': 'monthly_budget_usd required'}), 400
+        quality_floor = data.get('quality_floor')
+        result = ledger_lib.optimize_routing(
+            workload_id=common['workload_id'],
+            monthly_budget_usd=float(budget),
+            quality_floor=(int(quality_floor) if quality_floor is not None else None),
+            growth_pct_per_month=common['growth_pct_per_month'],
+            horizon_days=common['horizon_days'],
+            volume_multiplier=common['volume_multiplier'],
+        )
+        return jsonify({'success': True, 'optimize': result})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/tenants', methods=['POST'])
+def ledger_tenants():
+    try:
+        data = request.get_json(silent=True) or {}
+        common = _ledger_common(data)
+        budget = data.get('monthly_budget_usd')
+        noisy = data.get('noisy_threshold')
+        result = ledger_lib.tenant_split(
+            workload_id=common['workload_id'],
+            model_id=common['model_id'],
+            monthly_budget_usd=(float(budget) if budget is not None else None),
+            noisy_threshold=(float(noisy) if noisy is not None
+                              else ledger_lib.DEFAULT_NOISY_THRESHOLD),
+            horizon_days=common['horizon_days'],
+            growth_pct_per_month=common['growth_pct_per_month'],
+        )
+        return jsonify({'success': True, 'tenants': result})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/matrix', methods=['POST'])
+def ledger_matrix():
+    try:
+        data = request.get_json(silent=True) or {}
+        result = ledger_lib.comparison_matrix(
+            growth_pct_per_month=float(data.get('growth_pct_per_month')
+                                        or ledger_lib.DEFAULT_GROWTH_PCT_PER_MONTH),
+            horizon_days=int(data.get('horizon_days')
+                              or ledger_lib.DEFAULT_HORIZON_DAYS),
+            volume_multiplier=float(data.get('volume_multiplier') or 1.0),
+        )
+        return jsonify({'success': True, 'matrix': result})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/compile', methods=['POST'])
+def ledger_compile():
+    try:
+        data = request.get_json(silent=True) or {}
+        common = _ledger_common(data)
+        budget = data.get('monthly_budget_usd')
+        if budget is None:
+            return jsonify({'success': False,
+                             'error': 'monthly_budget_usd required'}), 400
+        result = ledger_lib.compile_ledger(
+            workload_id=common['workload_id'],
+            model_id=common['model_id'],
+            monthly_budget_usd=float(budget),
+            quality_floor=(int(data['quality_floor'])
+                            if data.get('quality_floor') is not None else None),
+            growth_pct_per_month=common['growth_pct_per_month'],
+            horizon_days=common['horizon_days'],
+            downgrade_model_id=data.get('downgrade_model_id') or None,
+            downgrade_shift_pct=float(data.get('downgrade_shift_pct') or 0.0),
+            salt=str(data.get('salt') or ledger_lib.DEFAULT_SALT),
+        )
+        return jsonify({
+            'success': True,
+            'compiled': result,
+            'markdown': ledger_lib.ledger_markdown(result),
+        })
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@llm_bp.route('/ledger/seed', methods=['GET', 'POST'])
+def ledger_seed():
+    try:
+        return jsonify({'success': True, 'seed': ledger_lib.seed_demo()})
+    except Exception as e:  # pragma: no cover
         traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)}), 500

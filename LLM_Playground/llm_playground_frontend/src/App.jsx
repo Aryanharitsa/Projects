@@ -62,6 +62,7 @@ import {
   Database,
   EyeClosed,
   Fingerprint,
+  Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
 import ApiService from './services/api';
@@ -82,6 +83,7 @@ import SentinelStudio from './components/SentinelStudio';
 import CacheStudio from './components/CacheStudio';
 import CurtainStudio from './components/CurtainStudio';
 import AttestStudio from './components/AttestStudio';
+import LedgerStudio from './components/LedgerStudio';
 import './App.css';
 
 const App = () => {
@@ -1165,7 +1167,14 @@ const App = () => {
                       <RadioGroupItem value="attest" id="attest" />
                       <Label htmlFor="attest" className="cursor-pointer flex items-center gap-1">
                         <Fingerprint className="w-3.5 h-3.5 text-emerald-600" />
-                        Attest <span className="text-[10px] uppercase tracking-wider bg-gradient-to-r from-emerald-500 via-sky-500 to-fuchsia-500 text-white px-1.5 py-0.5 rounded">new</span>
+                        Attest
+                      </Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="ledger" id="ledger" />
+                      <Label htmlFor="ledger" className="cursor-pointer flex items-center gap-1">
+                        <Wallet className="w-3.5 h-3.5 text-amber-600" />
+                        Ledger <span className="text-[10px] uppercase tracking-wider bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white px-1.5 py-0.5 rounded">new</span>
                       </Label>
                     </div>
                   </RadioGroup>
@@ -1467,6 +1476,10 @@ const App = () => {
           ) : selectedMode === 'attest' ? (
             <div className="lg:col-span-3">
               <AttestStudio />
+            </div>
+          ) : selectedMode === 'ledger' ? (
+            <div className="lg:col-span-3">
+              <LedgerStudio />
             </div>
           ) : selectedMode === 'adversary' ? (
             <div className="lg:col-span-3">
